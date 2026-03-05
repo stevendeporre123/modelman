@@ -15,6 +15,7 @@ FROM node:20-alpine
 RUN apk add --no-cache \
     vips-dev \
     samba-client \
+    openscad \
     curl \
     tzdata \
     && rm -rf /var/cache/apk/*

@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;700&display=swap');
+
 :root {
   --bg:       #0a0a0f;
   --bg2:      #111118;
@@ -8,8 +10,8 @@
   --cyan:     #00d4aa;
   --text:     #e8e8f0;
   --muted:    #6b6b80;
-  --font-mono: 'Space Mono', monospace;
-  --font-body: 'DM Sans', sans-serif;
+  --font-mono: 'Poppins', sans-serif;
+  --font-body: 'Poppins', sans-serif;
   --radius:   8px;
   --shadow:   0 4px 24px rgba(0,0,0,0.6);
 }
@@ -102,6 +104,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); }
 .fade-in { animation: fadeIn 0.2s ease-out; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin 0.7s linear infinite; }
 .spinner {
   width: 20px; height: 20px;
   border: 2px solid var(--border);
@@ -109,6 +112,47 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); }
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
   display: inline-block;
+}
+
+.toast-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 3000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(420px, calc(100vw - 24px));
+}
+.toast {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(10,10,15,0.95);
+  box-shadow: var(--shadow);
+}
+.toast-success { border-color: rgba(0, 212, 170, 0.4); }
+.toast-error { border-color: rgba(230, 57, 70, 0.45); }
+.toast-info { border-color: rgba(120, 140, 180, 0.45); }
+.toast-icon { margin-top: 1px; color: var(--muted); }
+.toast-success .toast-icon { color: var(--cyan); }
+.toast-error .toast-icon { color: var(--accent); }
+.toast-text { font-size: 12px; line-height: 1.35; word-break: break-word; }
+.toast-close {
+  font-size: 12px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
 }
 
 .mono { font-family: var(--font-mono); }
@@ -148,3 +192,147 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); }
   transition: width 0.5s ease;
   border-radius: 2px;
 }
+
+.datatable-wrap {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg2);
+}
+.dt-external-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg2);
+}
+.dt-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dt-search-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.dt-search-label input {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 6px 8px;
+  min-width: 220px;
+}
+table.dataTable.datatable-dark {
+  margin: 0 !important;
+  border-collapse: collapse !important;
+  width: 100% !important;
+}
+table.dataTable.datatable-dark thead th,
+table.dataTable.datatable-dark tbody td {
+  border-bottom: 1px solid var(--border) !important;
+  color: var(--text);
+  vertical-align: middle;
+}
+table.dataTable.datatable-dark tbody tr {
+  background: transparent !important;
+}
+table.dataTable.datatable-dark tbody tr:hover {
+  background: rgba(255, 255, 255, 0.02) !important;
+}
+.dataTables_wrapper {
+  color: var(--text) !important;
+  padding: 10px;
+}
+.dataTables_wrapper .dt-toolbar,
+.dataTables_wrapper .dt-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+}
+.dataTables_wrapper .dt-toolbar {
+  margin-bottom: 8px;
+}
+.dataTables_wrapper .dt-footer {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+.dataTables_wrapper .dataTables_length,
+.dataTables_wrapper .dataTables_filter,
+.dataTables_wrapper .dataTables_info,
+.dataTables_wrapper .dataTables_paginate {
+  float: none !important;
+  margin: 0 !important;
+}
+.dataTables_wrapper .dataTables_filter input,
+.dataTables_wrapper .dataTables_length select {
+  background: var(--bg3) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--text) !important;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.dataTables_wrapper .dataTables_filter label,
+.dataTables_wrapper .dataTables_length label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.dataTables_wrapper .dt-footer .dataTables_length {
+  grid-column: 1;
+  justify-self: start;
+}
+.dataTables_wrapper .dt-footer .dataTables_paginate {
+  grid-column: 2;
+  justify-self: center;
+}
+.dataTables_wrapper .dt-footer .dataTables_info {
+  grid-column: 3;
+  justify-self: end;
+  text-align: right;
+  color: var(--muted) !important;
+}
+.dataTables_wrapper .dataTables_paginate .paginate_button {
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+  background: transparent !important;
+  border-radius: 6px !important;
+}
+.dataTables_wrapper .dataTables_paginate .paginate_button.current,
+.dataTables_wrapper .dataTables_paginate .paginate_button:hover {
+  background: var(--bg3) !important;
+  color: var(--text) !important;
+  border-color: var(--muted) !important;
+}
+.dt-actions {
+  text-align: right;
+}
+
+/* ── Status badges ───────────────────────────────────────────────────────── */
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.status-new      { background: rgba(0,144,255,0.12); color: #4da6ff; border: 1px solid rgba(0,144,255,0.25); }
+.status-to_test  { background: rgba(255,165,0,0.12); color: #ffb347; border: 1px solid rgba(255,165,0,0.25); }
+.status-accepted { background: rgba(0,200,83,0.12);  color: #00c853; border: 1px solid rgba(0,200,83,0.25); }
+.status-to_adapt { background: rgba(187,0,255,0.12); color: #cc44ff; border: 1px solid rgba(187,0,255,0.25); }
+.status-garbage  { background: rgba(100,100,100,0.12); color: var(--muted); border: 1px solid var(--border); }

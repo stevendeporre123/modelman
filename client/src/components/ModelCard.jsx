@@ -1,19 +1,26 @@
 import { Link } from 'react-router-dom';
-import { Star, Printer, Download } from 'lucide-react';
+import { Printer, Files } from 'lucide-react';
 
-const PLACEHOLDER_COLORS = {
+const STATUS_LABELS = {
+  new: 'New', to_test: 'To Test', accepted: 'Accepted', to_adapt: 'To Adapt', garbage: 'Garbage',
+};
+
+const GRADIENT = {
   stl: 'linear-gradient(135deg, #1a1a2e, #e94560)',
-  '3mf': 'linear-gradient(135deg, #0f3460, #00d4aa)'
+  '3mf': 'linear-gradient(135deg, #0f3460, #00d4aa)',
 };
 
 export default function ModelCard({ model, onTagClick }) {
+  const primaryType = model.filetypes?.[0] || model.filetype || 'stl';
+  const multiType = model.filetypes?.length > 1;
+
   return (
     <Link to={`/library/${model.id}`} style={{ textDecoration: 'none' }}>
       <div className="card" style={{ cursor: 'pointer', overflow: 'hidden' }}>
         {/* Thumbnail */}
         <div style={{
           aspectRatio: '4/3', overflow: 'hidden',
-          background: PLACEHOLDER_COLORS[model.filetype] || 'var(--bg3)',
+          background: GRADIENT[primaryType] || 'var(--bg3)',
           position: 'relative'
         }}>
           {model.thumbnail ? (
@@ -27,16 +34,28 @@ export default function ModelCard({ model, onTagClick }) {
               <span style={{ fontFamily: 'var(--font-mono)', fontSize: 28, fontWeight: 700, color: 'rgba(255,255,255,0.7)' }}>
                 {model.name.slice(0, 2).toUpperCase()}
               </span>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>
-                .{model.filetype.toUpperCase()}
-              </span>
             </div>
           )}
-          {/* Badge */}
-          <span className={`badge badge-${model.filetype}`}
-            style={{ position: 'absolute', top: 8, right: 8 }}>
-            .{model.filetype}
-          </span>
+
+          {/* File type badges */}
+          <div style={{ position: 'absolute', top: 8, right: 8, display: 'flex', gap: 3, flexDirection: 'column', alignItems: 'flex-end' }}>
+            {(model.filetypes || [primaryType]).map(t => (
+              <span key={t} className={`badge badge-${t}`}>.{t}</span>
+            ))}
+          </div>
+
+          {/* File count (multi-file) */}
+          {(model.file_count > 1) && (
+            <span style={{
+              position: 'absolute', bottom: 8, left: 8,
+              background: 'rgba(0,0,0,0.7)', borderRadius: 4, padding: '2px 6px',
+              fontSize: 10, fontFamily: 'var(--font-mono)', color: 'rgba(255,255,255,0.8)',
+              display: 'flex', alignItems: 'center', gap: 3
+            }}>
+              <Files size={10} /> {model.file_count}
+            </span>
+          )}
+
           {/* Print count */}
           {model.print_count > 0 && (
             <span style={{
@@ -58,20 +77,27 @@ export default function ModelCard({ model, onTagClick }) {
           }} title={model.name}>
             {model.name}
           </div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
+            {!!model.is_multicolor && (
+              <span className="status-badge" style={{ background: 'rgba(255,214,10,0.16)', border: '1px solid rgba(255,214,10,0.35)', color: '#ffd60a' }}>
+                Multicolor
+              </span>
+            )}
+            {model.preferred_filament && (
+              <span className="tag" style={{ cursor: 'default' }}>{model.preferred_filament}</span>
+            )}
+          </div>
 
-          {/* Rating */}
+          {/* Status + rating row */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <span className={`status-badge status-${model.status || 'new'}`}>
+              {STATUS_LABELS[model.status] || model.status || 'New'}
+            </span>
             <div style={{ display: 'flex', gap: 2 }}>
               {[1,2,3,4,5].map(s => (
                 <span key={s} style={{ fontSize: 11, color: s <= Math.round(model.rating) ? '#ffd60a' : 'var(--border)' }}>★</span>
               ))}
-              {model.rating_count > 0 && (
-                <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 3 }}>({model.rating_count})</span>
-              )}
             </div>
-            <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--font-mono)' }}>
-              {(model.filesize / 1024 / 1024).toFixed(1)}MB
-            </span>
           </div>
 
           {/* Tags */}

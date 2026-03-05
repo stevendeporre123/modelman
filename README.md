@@ -2,6 +2,8 @@
 
 > A self-hosted 3D model manager for your home server. Browse, search, rate, tag your `.stl` and `.3mf` files — and send them directly to your **Bambu A1** over LAN.
 
+**Version:** `1.1.0` (March 6, 2026)
+
 ---
 
 ## Features

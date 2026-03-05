@@ -1,5 +1,11 @@
 version: "3.9"
 
+# ╔══════════════════════════════════════════════════════════════════════════╗
+# ║  ModelMan — Portainer Stack                                              ║
+# ║  Deploy: Stacks → Add Stack → Git Repository → point to this repo.      ║
+# ║  All configuration is done via environment variables — no file edits.    ║
+# ╚══════════════════════════════════════════════════════════════════════════╝
+
 services:
   modelman:
     build: .
@@ -7,47 +13,57 @@ services:
     restart: unless-stopped
     ports:
       - "${PORT:-3000}:3000"
+
     volumes:
-      # ── Library: your main 3D model storage ──────────────────────────────
-      - ${MODELS_DIR:-./data/models}:/data/models
-
-      # ── Samba shares to watch/clean (add more as needed) ─────────────────
-      # - /mnt/samba/prints:/data/samba/prints
-      # - /mnt/samba/downloads:/data/samba/downloads
-
-      # ── Persistent app data ───────────────────────────────────────────────
+      # ── Persistent app data (always on, Docker-managed) ───────────────────
       - modelman_db:/data
       - modelman_thumbs:/data/thumbnails
+
+      # ── Model library ──────────────────────────────────────────────────────
+      # Default: Docker-managed named volume (no host setup needed).
+      # To use a specific host directory: set MODELS_HOST_PATH=/your/host/path
+      - ${MODELS_HOST_PATH:-modelman_models}:/data/models
+
+      # ── Samba share 1 ─────────────────────────────────────────────────────
+      # Mount your NAS share on the Docker host first, then set this env var.
+      # Host one-liner: sudo mount -t cifs //NAS_IP/prints /mnt/nas/prints -o guest
+      # Then set: SAMBA_1_HOST_PATH=/mnt/nas/prints
+      # Leave unset to ignore (empty placeholder volume is used, harmless).
+      - ${SAMBA_1_HOST_PATH:-modelman_samba_1}:/data/samba/share1
+
+      # ── Samba share 2 ─────────────────────────────────────────────────────
+      # Example: SAMBA_2_HOST_PATH=/mnt/nas/downloads
+      - ${SAMBA_2_HOST_PATH:-modelman_samba_2}:/data/samba/share2
 
     environment:
       NODE_ENV: production
       PORT: 3000
       TZ: ${TZ:-Europe/Brussels}
 
-      # ── Paths ────────────────────────────────────────────────────────────
+      # ── Paths ───────────────────────────────────────────────────────────
       DB_PATH: /data/modelman.db
       MODELS_DIR: /data/models
       THUMBNAIL_DIR: /data/thumbnails
       LOG_FILE: /data/logs/modelman.log
+      OPENSCAD_BIN: ${OPENSCAD_BIN:-openscad}
 
-      # ── Watch additional dirs (comma-separated) ───────────────────────────
-      # WATCH_DIRS: /data/models,/data/samba/prints
+      # ── File indexing & cleanup ──────────────────────────────────────────
+      # Both samba share paths are always watched.
+      # If SAMBA_*_HOST_PATH is unset, the dir is empty — this is harmless.
+      WATCH_DIRS: /data/models,/data/samba/share1,/data/samba/share2
+      SAMBA_DIRS: /data/samba/share1,/data/samba/share2
+      CLEANUP_CRON: ${CLEANUP_CRON:-0 2 * * *}
 
-      # ── Samba dirs to clean (comma-separated) ─────────────────────────────
-      # SAMBA_DIRS: /data/samba/prints,/data/samba/downloads
-
-      # ── Cleanup schedule (cron syntax, default: 2am daily) ────────────────
-      CLEANUP_CRON: "0 2 * * *"
-
-      # ── Bambu A1 (get these from the Bambu app → Device → Connection) ─────
+      # ── Bambu A1 printer ────────────────────────────────────────────────
+      # Find in Bambu Studio → Device → ··· → LAN Mode Printing
       BAMBU_HOST: ${BAMBU_HOST:-}
       BAMBU_SERIAL: ${BAMBU_SERIAL:-}
       BAMBU_ACCESS_CODE: ${BAMBU_ACCESS_CODE:-}
       BAMBU_FTP_PORT: ${BAMBU_FTP_PORT:-990}
 
-      # ── Optional: Ollama AI auto-tagging ──────────────────────────────────
-      # OLLAMA_URL: http://ollama:11434
-      # OLLAMA_MODEL: llama3
+      # ── Optional: Ollama AI auto-tagging ────────────────────────────────
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3}
 
     networks:
       - modelman_net
@@ -57,9 +73,16 @@ services:
         max-size: "10m"
         max-file: "3"
 
+# ── Volumes ───────────────────────────────────────────────────────────────────
+# modelman_models / modelman_samba_* are placeholder named volumes.
+# They are only active when the corresponding HOST_PATH env var is NOT set.
+# When a HOST_PATH is set, Docker uses a bind mount instead and these are unused.
 volumes:
   modelman_db:
   modelman_thumbs:
+  modelman_models:
+  modelman_samba_1:
+  modelman_samba_2:
 
 networks:
   modelman_net:

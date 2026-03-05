@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { Printer, Wifi, WifiOff, Play, Pause, Square, Thermometer, Layers, Clock, AlertCircle, CheckCircle } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Printer, Wifi, WifiOff, Play, Pause, Square, Layers, Clock, AlertCircle, Settings } from 'lucide-react';
 import { bambuApi } from '../lib/api';
 
 function StatusBadge({ state }) {
@@ -40,6 +41,7 @@ export default function BambuPanel() {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const timerRef = useRef(null);
+  const navigate = useNavigate();
 
   const fetchStatus = async () => {
     try {
@@ -89,13 +91,15 @@ export default function BambuPanel() {
 
       {/* Connection status */}
       {!s.configured ? (
-        <div className="card" style={{ padding: 24, textAlign: 'center', borderColor: 'var(--accent)' }}>
-          <AlertCircle size={32} color="var(--accent)" style={{ marginBottom: 12 }} />
-          <h3 style={{ fontFamily: 'var(--font-mono)', marginBottom: 8 }}>Printer Not Configured</h3>
-          <p style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.6 }}>
-            Set these environment variables in your <code style={{ fontFamily: 'var(--font-mono)', color: 'var(--cyan)' }}>.env</code> file:<br />
-            <code style={{ fontFamily: 'var(--font-mono)', color: 'var(--text)' }}>BAMBU_HOST</code>, <code style={{ fontFamily: 'var(--font-mono)', color: 'var(--text)' }}>BAMBU_SERIAL</code>, <code style={{ fontFamily: 'var(--font-mono)', color: 'var(--text)' }}>BAMBU_ACCESS_CODE</code>
+        <div className="card" style={{ padding: 32, textAlign: 'center', borderColor: 'var(--border)' }}>
+          <AlertCircle size={32} color="var(--muted)" style={{ marginBottom: 12 }} />
+          <h3 style={{ fontFamily: 'var(--font-mono)', marginBottom: 8 }}>No Printer Configured</h3>
+          <p style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.6, marginBottom: 20 }}>
+            Add a printer in Settings to enable live status and print controls.
           </p>
+          <button className="btn btn-primary" onClick={() => navigate('/settings')}>
+            <Settings size={14} /> Go to Settings
+          </button>
         </div>
       ) : (
         <>
@@ -111,6 +115,13 @@ export default function BambuPanel() {
               </span>
             )}
           </div>
+          {!s.connected && s.lastError && (
+            <div className="card" style={{ padding: '10px 12px', borderColor: 'rgba(230,57,70,0.45)', marginBottom: 16 }}>
+              <div style={{ fontSize: 12, color: 'var(--accent)' }}>
+                Connection error: {s.lastError}
+              </div>
+            </div>
+          )}
 
           {/* Progress */}
           {(isPrinting || isPaused) && (

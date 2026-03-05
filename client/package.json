@@ -1,22 +1,31 @@
 {
   "name": "modelman-client",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "dependencies": {
+    "clsx": "^2.1.0",
+    "datatables.net": "^2.3.7",
+    "datatables.net-dt": "^2.3.7",
+    "feather-icons": "^4.29.2",
+    "jquery": "^4.0.0",
+    "lucide-react": "^0.477.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "react-scripts": "5.0.1",
     "react-router-dom": "^6.21.3",
-    "lucide-react": "^0.303.0",
-    "clsx": "^2.1.0"
+    "react-scripts": "5.0.1"
   },
   "scripts": {
-    "start": "react-scripts start",
+    "start": "BROWSER=none PORT=3001 DANGEROUSLY_DISABLE_HOST_CHECK=true react-scripts start",
     "build": "react-scripts build"
   },
   "proxy": "http://localhost:3000",
   "browserslist": {
-    "production": [">0.2%", "not dead"],
-    "development": ["last 1 chrome version"]
+    "production": [
+      ">0.2%",
+      "not dead"
+    ],
+    "development": [
+      "last 1 chrome version"
+    ]
   }
 }

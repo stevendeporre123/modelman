@@ -1,0 +1,19 @@
+node_modules/
+client/node_modules/
+
+# Local secrets
+.env
+
+# Local runtime data
+data/models/
+data/thumbnails/
+data/logs/
+data/*.db
+data/*.db-shm
+data/*.db-wal
+
+# Local/editor folders
+.claude/
+
+# Client build output
+client/build/

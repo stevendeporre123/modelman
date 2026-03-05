@@ -49,8 +49,8 @@ async function autoTagModel(modelId, name, filepath) {
     }
   }
 
-  // Filetype tag
-  autoTags.add(existingModel.filetype);
+  // Filetype tags from files
+  (existingModel.files || []).forEach(f => { if (f.filetype) autoTags.add(f.filetype); });
 
   // Try Ollama if configured
   if (process.env.OLLAMA_URL) {
@@ -69,13 +69,15 @@ async function autoTagModel(modelId, name, filepath) {
 
 async function getAiTags(name, description = '') {
   try {
-    const fetch = require('node-fetch');
     const prompt = `You are a 3D printing file organizer. Given this model name and description, return 3-7 relevant lowercase tags as a JSON array of strings. No explanation, just the JSON array.
 
 Model name: "${name}"
 Description: "${description}"
 
 Tags should be from categories like: type (figurine, tool, organizer), theme (star-wars, functional, decorative), scale, material hints, or use-case.`;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
 
     const res = await fetch(`${process.env.OLLAMA_URL}/api/generate`, {
       method: 'POST',
@@ -85,8 +87,9 @@ Tags should be from categories like: type (figurine, tool, organizer), theme (st
         prompt,
         stream: false
       }),
-      timeout: 10000
+      signal: controller.signal
     });
+    clearTimeout(timeout);
 
     if (!res.ok) return [];
     const data = await res.json();
