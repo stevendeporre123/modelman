@@ -1,0 +1,66 @@
+version: "3.9"
+
+services:
+  modelman:
+    build: .
+    container_name: modelman
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    volumes:
+      # ── Library: your main 3D model storage ──────────────────────────────
+      - ${MODELS_DIR:-./data/models}:/data/models
+
+      # ── Samba shares to watch/clean (add more as needed) ─────────────────
+      # - /mnt/samba/prints:/data/samba/prints
+      # - /mnt/samba/downloads:/data/samba/downloads
+
+      # ── Persistent app data ───────────────────────────────────────────────
+      - modelman_db:/data
+      - modelman_thumbs:/data/thumbnails
+
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      TZ: ${TZ:-Europe/Brussels}
+
+      # ── Paths ────────────────────────────────────────────────────────────
+      DB_PATH: /data/modelman.db
+      MODELS_DIR: /data/models
+      THUMBNAIL_DIR: /data/thumbnails
+      LOG_FILE: /data/logs/modelman.log
+
+      # ── Watch additional dirs (comma-separated) ───────────────────────────
+      # WATCH_DIRS: /data/models,/data/samba/prints
+
+      # ── Samba dirs to clean (comma-separated) ─────────────────────────────
+      # SAMBA_DIRS: /data/samba/prints,/data/samba/downloads
+
+      # ── Cleanup schedule (cron syntax, default: 2am daily) ────────────────
+      CLEANUP_CRON: "0 2 * * *"
+
+      # ── Bambu A1 (get these from the Bambu app → Device → Connection) ─────
+      BAMBU_HOST: ${BAMBU_HOST:-}
+      BAMBU_SERIAL: ${BAMBU_SERIAL:-}
+      BAMBU_ACCESS_CODE: ${BAMBU_ACCESS_CODE:-}
+      BAMBU_FTP_PORT: ${BAMBU_FTP_PORT:-990}
+
+      # ── Optional: Ollama AI auto-tagging ──────────────────────────────────
+      # OLLAMA_URL: http://ollama:11434
+      # OLLAMA_MODEL: llama3
+
+    networks:
+      - modelman_net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  modelman_db:
+  modelman_thumbs:
+
+networks:
+  modelman_net:
+    driver: bridge
