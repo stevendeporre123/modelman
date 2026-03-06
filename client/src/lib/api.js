@@ -93,6 +93,17 @@ export const modelsApi = {
   },
 
   incomingList: () => api('/models/incoming'),
+  reindexFolder: (id) => api(`/models/${id}/reindex-folder`, { method: 'POST' }),
+  setThumbnailFromImage: (id, fileId) => api(`/models/${id}/thumbnail-from-image`, {
+    method: 'POST',
+    body: JSON.stringify({ fileId }),
+  }),
+
+  uploadGcode: (id, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return apiForm(`/models/${id}/upload-gcode`, form);
+  },
 
   update: (id, data) => api(`/models/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   rate: (id, rating) => api(`/models/${id}/rate`, { method: 'POST', body: JSON.stringify({ rating }) }),
@@ -133,7 +144,10 @@ export const searchApi = {
 export const bambuApi = {
   status: () => api('/bambu/status'),
   diagnostics: () => api('/bambu/diagnostics'),
+  files: () => api('/bambu/files'),
+  localModels: () => api('/bambu/local-models'),
   print: (data) => api('/bambu/print', { method: 'POST', body: JSON.stringify(data) }),
+  printRemote: (data) => api('/bambu/print-remote', { method: 'POST', body: JSON.stringify(data) }),
   pause: () => api('/bambu/pause', { method: 'POST' }),
   resume: () => api('/bambu/resume', { method: 'POST' }),
   stop: () => api('/bambu/stop', { method: 'POST' }),
@@ -182,6 +196,11 @@ export const assembliesApi = {
   update: (id, data) => api(`/assemblies/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   rate: (id, rating) => api(`/assemblies/${id}/rate`, { method: 'POST', body: JSON.stringify({ rating }) }),
   print: (id, data = {}) => api(`/assemblies/${id}/print`, { method: 'POST', body: JSON.stringify(data) }),
+  uploadGcode: (id, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return apiForm(`/assemblies/${id}/upload-gcode`, form);
+  },
   remove: (id, deleteFile = false) => api(`/assemblies/${id}?deleteFile=${deleteFile}`, { method: 'DELETE' }),
   upload: (files, relativePaths = []) => {
     const form = new FormData();
@@ -189,4 +208,14 @@ export const assembliesApi = {
     form.append('relativePaths', JSON.stringify(relativePaths));
     return apiForm('/assemblies/upload', form);
   },
+};
+
+export const filamentApi = {
+  listSpools: () => api('/filament/spools'),
+  createSpool: (data) => api('/filament/spools', { method: 'POST', body: JSON.stringify(data) }),
+  updateSpool: (id, data) => api(`/filament/spools/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteSpool: (id) => api(`/filament/spools/${id}`, { method: 'DELETE' }),
+  stores: () => api('/filament/stores'),
+  brands: () => api('/filament/brands'),
+  reprocessPrints: () => api('/filament/reprocess-prints', { method: 'POST' }),
 };

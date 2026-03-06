@@ -31,9 +31,13 @@ export default function ModelCard({ model, onTagClick }) {
               width: '100%', height: '100%', display: 'flex', flexDirection: 'column',
               alignItems: 'center', justifyContent: 'center', gap: 6
             }}>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 28, fontWeight: 700, color: 'rgba(255,255,255,0.7)' }}>
-                {model.name.slice(0, 2).toUpperCase()}
-              </span>
+              <div style={{ padding: 8, borderRadius: 14, background: 'rgba(255,255,255,0.14)', border: '1px solid rgba(255,255,255,0.18)' }}>
+                <img
+                  src="/logo/modelman_logo_128.png"
+                  alt="Model placeholder"
+                  style={{ width: 78, height: 78, objectFit: 'contain', opacity: 0.92 }}
+                />
+              </div>
             </div>
           )}
 

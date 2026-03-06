@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Upload, Save, Trash2, RefreshCw, FolderOpen, Printer, Edit2, X } from 'lucide-react';
 import feather from 'feather-icons';
 import { assembliesApi, bambuApi } from '../lib/api';
@@ -26,6 +26,9 @@ export default function AssembliesPage() {
   const [uploading, setUploading] = useState(false);
   const [printerConfigured, setPrinterConfigured] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
+  const [gcodeUploadTargetId, setGcodeUploadTargetId] = useState(null);
+  const [uploadingGcodeForId, setUploadingGcodeForId] = useState(null);
+  const gcodeInputRef = useRef(null);
 
   const load = async () => {
     setLoading(true);
@@ -92,6 +95,11 @@ export default function AssembliesPage() {
   };
 
   const onTableAction = (action, id) => {
+    if (action === 'upload-gcode') {
+      setGcodeUploadTargetId(id);
+      gcodeInputRef.current?.click();
+      return;
+    }
     if (action === 'edit') {
       const item = data.items.find((x) => x.id === id);
       if (item) setEditingItem(item);
@@ -106,19 +114,39 @@ export default function AssembliesPage() {
     }
   };
 
+  const onUploadGcode = async (files) => {
+    const file = files?.[0];
+    if (!file || !gcodeUploadTargetId) return;
+    setUploadingGcodeForId(gcodeUploadTargetId);
+    try {
+      await assembliesApi.uploadGcode(gcodeUploadTargetId, file);
+      await load();
+    } catch (e) {
+      alert(e.message || 'Upload failed');
+    } finally {
+      setUploadingGcodeForId(null);
+      setGcodeUploadTargetId(null);
+      if (gcodeInputRef.current) gcodeInputRef.current.value = '';
+    }
+  };
+
   const tableRows = (data.items || []).map((item) => ({
     id: item.id,
     preview: item.thumbnail
       ? `<img src="${item.thumbnail}" alt="" style="width:40px;height:40px;border-radius:6px;object-fit:cover;background:#171822" />`
-      : '<div style="width:40px;height:40px;border-radius:6px;background:#171822"></div>',
+      : '<img src="/logo/modelman_logo_64.png" alt="" style="width:40px;height:40px;border-radius:6px;object-fit:contain;background:#25293a;border:1px solid rgba(255,255,255,0.18);padding:2px;opacity:0.98" />',
     name: `<div style="font-weight:600;">${esc(item.name)}</div><div style="font-size:11px;color:var(--muted)">${esc(item.filename)}</div>`,
     profile: esc(item.print_profile || '-'),
     filament: esc(item.preferred_filament || '-'),
     rating: item.rating > 0 ? Number(item.rating).toFixed(1) : '-',
     tags: (item.tags || []).slice(0, 3).map((t) => `<span class="tag" style="font-size:10px;cursor:default;">#${esc(t)}</span>`).join(' '),
+    gcode: item.has_gcode_3mf
+      ? `<span class="status-badge" style="background:rgba(0,212,170,0.15);border:1px solid rgba(0,212,170,0.45);color:var(--cyan);">Ready</span>`
+      : `<span class="status-badge" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.16);color:var(--muted);">Missing</span>`,
     actions: `<div style="display:flex;gap:6px;justify-content:flex-end;">
+      <button type="button" data-action="upload-gcode" data-id="${item.id}" class="btn btn-ghost btn-sm" style="padding:5px 8px;line-height:0;color:var(--cyan);" title="Upload gcode.3mf">${iconSvg('upload')}</button>
       <button type="button" data-action="edit" data-id="${item.id}" class="btn btn-ghost btn-sm" style="padding:5px 8px;line-height:0;" title="Edit">${iconSvg('edit-2')}</button>
-      <button type="button" data-action="print" data-id="${item.id}" class="btn btn-ghost btn-sm" style="padding:5px 8px;line-height:0;color:${printerConfigured ? 'var(--cyan)' : 'var(--muted)'};" title="Send to printer" ${!printerConfigured ? 'disabled' : ''}>${iconSvg('printer')}</button>
+      <button type="button" data-action="print" data-id="${item.id}" class="btn btn-ghost btn-sm" style="padding:5px 8px;line-height:0;color:${(printerConfigured && item.has_gcode_3mf) ? 'var(--cyan)' : 'var(--muted)'};" title="Send to printer" ${(!printerConfigured || !item.has_gcode_3mf || uploadingGcodeForId === item.id) ? 'disabled' : ''}>${iconSvg('printer')}</button>
       <button type="button" data-action="delete" data-id="${item.id}" class="btn btn-ghost btn-sm" style="color:var(--accent);padding:5px 8px;line-height:0;" title="Delete">${iconSvg('trash-2')}</button>
     </div>`,
   }));
@@ -137,7 +165,7 @@ export default function AssembliesPage() {
       <div className="card" style={{ padding: 14, marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <label className="btn btn-ghost btn-sm">
           <Upload size={13} /> Upload 3MF
-          <input type="file" accept=".3mf" multiple style={{ display: 'none' }} onChange={(e) => upload(e.target.files)} />
+          <input type="file" accept=".3mf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.json,.txt,.md" multiple style={{ display: 'none' }} onChange={(e) => upload(e.target.files)} />
         </label>
         <label className="btn btn-ghost btn-sm">
           <FolderOpen size={13} /> Upload Folder
@@ -155,6 +183,7 @@ export default function AssembliesPage() {
           { title: 'Name', data: 'name' },
           { title: 'Profile', data: 'profile' },
           { title: 'Filament', data: 'filament' },
+          { title: 'GCode', data: 'gcode', orderable: false, searchable: false },
           { title: 'Rating', data: 'rating' },
           { title: 'Tags', data: 'tags', orderable: false },
           { title: 'Actions', data: 'actions', orderable: false, searchable: false, className: 'dt-actions' },
@@ -162,6 +191,13 @@ export default function AssembliesPage() {
         order={[[1, 'asc']]}
         pageLength={25}
         onAction={onTableAction}
+      />
+      <input
+        ref={gcodeInputRef}
+        type="file"
+        accept=".gcode.3mf,.3mf"
+        style={{ display: 'none' }}
+        onChange={(e) => onUploadGcode(e.target.files)}
       />
 
       {editingItem && (

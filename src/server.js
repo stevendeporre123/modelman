@@ -19,6 +19,7 @@ const settingsRouter = require('./routes/settings');
 const logsRouter     = require('./routes/logs');
 const scadRouter     = require('./routes/scad');
 const assembliesRouter = require('./routes/assemblies');
+const filamentRouter = require('./routes/filament');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -44,6 +45,7 @@ app.use('/api/settings', settingsRouter);
 app.use('/api/logs',     logsRouter);
 app.use('/api/scad',     scadRouter);
 app.use('/api/assemblies', assembliesRouter);
+app.use('/api/filament', filamentRouter);
 
 // Serve React client in production
 if (process.env.NODE_ENV === 'production') {

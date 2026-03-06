@@ -2,21 +2,25 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs-extra');
+const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const {
   listModels, getModel, updateModelMeta, rateModel, deleteModel,
   deleteModelFile, setPrimaryFile, getFolders, getPrintJobs,
-  updateModelFilePath, updateModelFileImages, setGroupThumbnailIfEmpty, getDb, findGroupByFolder,
+  updateModelFilePath, updateModelFileImages, setGroupThumbnailIfEmpty, getDb, findGroupByFolder, upsertModelFile,
 } = require('../services/database');
-const { indexFile, processIncomingFolder } = require('../services/watcher');
+const { indexFile, processIncomingFolder, reindexModelFolder } = require('../services/watcher');
 const logger = require('../services/logger');
 const { audit } = require('../services/audit');
 const { generateStlPreviews, generateThumbnail } = require('../services/thumbnail');
+const { isGcode3mfName, extractGcode3mfInfo } = require('../services/gcode3mf');
 
 const router = express.Router();
 const MODELS_DIR = process.env.MODELS_DIR || '/data/models';
 const INCOMING_DIR = path.join(MODELS_DIR, 'INCOMING');
 const PRINTABLE_EXTS = new Set(['.stl', '.3mf']);
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
+const METADATA_EXTS = new Set(['.json', '.txt', '.md']);
 
 function toSafeFolderName(value) {
   return String(value || '')
@@ -105,6 +109,95 @@ async function ensureUniquePath(absPath) {
   return candidate;
 }
 
+function classifyUploadExt(ext) {
+  const e = String(ext || '').toLowerCase();
+  if (PRINTABLE_EXTS.has(e)) return 'files';
+  if (IMAGE_EXTS.has(e)) return 'images';
+  return 'files';
+}
+
+function ensureModelBucketDir(baseDir, bucket) {
+  const normalizedBase = path.resolve(baseDir);
+  if (path.basename(normalizedBase).toLowerCase() === bucket.toLowerCase()) return normalizedBase;
+  return path.join(normalizedBase, bucket);
+}
+
+function stripKnownContainerPrefix(relPath) {
+  const cleaned = String(relPath || '').replace(/\\/g, '/');
+  const parts = cleaned.split('/').filter(Boolean);
+  if (parts[0] === 'files' || parts[0] === 'images') parts.shift();
+  return parts.join('/') || cleaned;
+}
+
+function getAllModelFiles(model) {
+  return [
+    ...(model?.files || []),
+    ...(model?.image_files || []),
+    ...(model?.asset_files || []),
+  ];
+}
+
+
+async function md5ForPath(filePath) {
+  const data = await fs.readFile(filePath);
+  return crypto.createHash('md5').update(data).digest('hex');
+}
+
+async function attachGcodeToModel(model, uploadPath, originalname) {
+  const incomingName = path.basename(originalname || uploadPath || '');
+  if (!isGcode3mfName(incomingName)) {
+    throw new Error('Only *.gcode.3mf files are allowed');
+  }
+
+  const primary = model.files?.find(f => f.is_primary) || model.files?.[0];
+  const resolvedPrimary = primary ? await resolveModelFilePath(model, primary) : null;
+  const targetDir = model.folder
+    ? path.join(MODELS_DIR, model.folder, 'files')
+    : (resolvedPrimary ? ensureModelBucketDir(path.dirname(resolvedPrimary), 'files') : path.join(MODELS_DIR, 'files'));
+
+  await fs.ensureDir(targetDir);
+  const targetPath = await ensureUniquePath(path.join(targetDir, incomingName));
+  await fs.move(uploadPath, targetPath, { overwrite: false });
+
+  const stat = await fs.stat(targetPath);
+  const checksum = await md5ForPath(targetPath);
+  const thumbDir = process.env.THUMBNAIL_DIR || '/data/thumbnails';
+  await fs.ensureDir(thumbDir);
+  const thumbPath = path.join(thumbDir, `${checksum}.png`);
+  const thumbnail = await fs.pathExists(thumbPath)
+    ? `/thumbnails/${checksum}.png`
+    : await generateThumbnail(targetPath, thumbPath);
+
+  const parsed = await extractGcode3mfInfo(targetPath);
+  const fileId = upsertModelFile({
+    id: uuidv4(),
+    model_id: model.id,
+    filename: path.basename(targetPath),
+    filepath: targetPath,
+    filetype: '3mf',
+    filesize: stat.size,
+    checksum,
+    thumbnail,
+    preview: null,
+    is_gcode_3mf: parsed.isGcode3mf ? 1 : 0,
+    gcode_info: parsed.info,
+  });
+
+  if (!model.preferred_filament && parsed.info?.filamentTypes?.length) {
+    updateModelMeta(model.id, { preferred_filament: parsed.info.filamentTypes[0] });
+  }
+
+  return {
+    id: fileId,
+    filename: path.basename(targetPath),
+    filepath: targetPath,
+    filetype: '3mf',
+    filesize: stat.size,
+    thumbnail,
+    is_gcode_3mf: parsed.isGcode3mf,
+    gcode_info: parsed.info,
+  };
+}
 async function walkCountPrintable(rootDir) {
   let count = 0;
   const stack = [rootDir];
@@ -181,7 +274,11 @@ async function resolveModelFilePath(model, file) {
     pushCandidate(path.resolve(MODELS_DIR, rel));
   }
 
-  if (model.folder) pushCandidate(path.resolve(MODELS_DIR, model.folder, file.filename));
+  if (model.folder) {
+    pushCandidate(path.resolve(MODELS_DIR, model.folder, 'files', file.filename));
+    pushCandidate(path.resolve(MODELS_DIR, model.folder, 'images', file.filename));
+    pushCandidate(path.resolve(MODELS_DIR, model.folder, file.filename)); // legacy layout
+  }
   pushCandidate(path.resolve(MODELS_DIR, file.filename));
 
   for (const p of candidates) {
@@ -239,23 +336,23 @@ async function processModelPreview(modelId) {
   return result;
 }
 
-// ── Multer storages ───────────────────────────────────────────────────────────
+// Multer storages
 
 const modelStorage = multer.diskStorage({
   destination: async (req, file, cb) => {
-    const folder = req.body.folder || '';
-    const dest = folder ? path.join(MODELS_DIR, folder) : MODELS_DIR;
-    await fs.ensureDir(dest);
-    cb(null, dest);
+    const tmp = path.join(MODELS_DIR, '.tmp_uploads');
+    await fs.ensureDir(tmp);
+    cb(null, tmp);
   },
-  filename: (req, file, cb) => cb(null, file.originalname),
+  filename: (req, file, cb) => cb(null, `${uuidv4()}${path.extname(file.originalname || '')}`),
 });
 
 const uploadModels = multer({
   storage: modelStorage,
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
-    ['.stl', '.3mf'].includes(ext) ? cb(null, true) : cb(new Error('Only .stl and .3mf files are allowed'));
+    const ok = PRINTABLE_EXTS.has(ext) || IMAGE_EXTS.has(ext) || METADATA_EXTS.has(ext);
+    ok ? cb(null, true) : cb(new Error('Unsupported file type'));
   },
   limits: { fileSize: 500 * 1024 * 1024 },
 });
@@ -293,7 +390,26 @@ const uploadFolder = multer({
 });
 const uploadIncoming = uploadFolder;
 
-// ── Routes ────────────────────────────────────────────────────────────────────
+const gcodeStorage = multer.diskStorage({
+  destination: async (req, file, cb) => {
+    const tmp = path.join(MODELS_DIR, '.tmp_uploads');
+    await fs.ensureDir(tmp);
+    cb(null, tmp);
+  },
+  filename: (req, file, cb) => cb(null, `${uuidv4()}${path.extname(file.originalname || '.3mf')}`),
+});
+
+const uploadGcode = multer({
+  storage: gcodeStorage,
+  fileFilter: (req, file, cb) => {
+    const name = path.basename(file.originalname || '');
+    if (!isGcode3mfName(name)) return cb(new Error('Only *.gcode.3mf files are allowed'));
+    cb(null, true);
+  },
+  limits: { fileSize: 2 * 1024 * 1024 * 1024 },
+});
+
+// Routes
 
 // GET /api/models
 router.get('/', (req, res) => {
@@ -451,7 +567,64 @@ router.get('/:id', (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// POST /api/models/upload  — standard file(s) upload
+router.post('/:id/reindex-folder', async (req, res) => {
+  try {
+    const report = await reindexModelFolder(req.params.id);
+    audit('info', 'model.reindex.folder', 'Manual model folder reindex completed', {
+      modelId: req.params.id,
+      destinationPath: report.folderPath,
+      details: report,
+    });
+    res.json({ success: true, report });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/:id/thumbnail-from-image', async (req, res) => {
+  try {
+    const model = getModel(req.params.id);
+    if (!model) return res.status(404).json({ error: 'Model not found' });
+    const { fileId } = req.body || {};
+    if (!fileId) return res.status(400).json({ error: 'fileId is required' });
+
+    const imageFile = (model.image_files || []).find((f) => f.id === fileId);
+    if (!imageFile) return res.status(404).json({ error: 'Image file not found on this model' });
+
+    const resolvedPath = await resolveModelFilePath(model, imageFile);
+    if (!resolvedPath) return res.status(404).json({ error: 'Image file not found on disk' });
+    const imageUrl = toFilesUrl(resolvedPath);
+    updateModelMeta(model.id, { thumbnail: imageUrl });
+    updateModelFileImages(imageFile.id, { thumbnail: imageUrl, preview: imageUrl });
+    res.json({ success: true, imageUrl });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+
+router.post('/:id/upload-gcode', uploadGcode.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No file provided' });
+    const model = getModel(req.params.id);
+    if (!model) {
+      await fs.remove(req.file.path).catch(() => {});
+      return res.status(404).json({ error: 'Model not found' });
+    }
+
+    const uploaded = await attachGcodeToModel(model, req.file.path, req.file.originalname);
+    audit('info', 'model.upload.gcode', 'Uploaded gcode.3mf attached to model', {
+      modelId: model.id,
+      destinationPath: uploaded.filepath,
+      details: { filename: uploaded.filename },
+    });
+    res.json({ success: true, file: uploaded });
+  } catch (err) {
+    if (req.file?.path) await fs.remove(req.file.path).catch(() => {});
+    res.status(500).json({ error: err.message });
+  }
+});
+// POST /api/models/upload  standard file(s) upload
 router.post('/upload', uploadModels.array('files'), async (req, res) => {
   try {
     if (!req.files?.length) return res.status(400).json({ error: 'No files provided' });
@@ -459,27 +632,35 @@ router.post('/upload', uploadModels.array('files'), async (req, res) => {
     const requestedFolder = (req.body.folder || '').trim();
     let effectiveFolder = requestedFolder;
 
-    // If no folder is provided, always create one so uploads are organized
-    // under MODELS_DIR/<group-folder>/...
     if (!effectiveFolder && req.files.length > 0) {
       const preferred = deriveAutoGroupFolder(req.files);
       effectiveFolder = await ensureUniqueSubdir(MODELS_DIR, preferred);
-      for (const file of req.files) {
-        const targetPath = path.join(MODELS_DIR, effectiveFolder, file.originalname);
-        await fs.move(file.path, targetPath, { overwrite: false });
-        file.path = targetPath;
-      }
     }
+    if (!effectiveFolder) effectiveFolder = `upload_${Date.now()}`;
+    await fs.ensureDir(path.join(MODELS_DIR, effectiveFolder, 'files'));
+    await fs.ensureDir(path.join(MODELS_DIR, effectiveFolder, 'images'));
 
     const results = [];
     for (const file of req.files) {
-      await indexFile(file.path);
+      const ext = path.extname(file.originalname || '').toLowerCase();
+      const bucket = classifyUploadExt(ext);
+      const relName = stripKnownContainerPrefix(path.basename(file.originalname || file.filename || 'upload.bin'));
+      const targetBase = path.join(MODELS_DIR, effectiveFolder, bucket, relName);
+      await fs.ensureDir(path.dirname(targetBase));
+      const targetPath = await ensureUniquePath(targetBase);
+      await fs.move(file.path, targetPath, { overwrite: false });
+
+      await indexFile(targetPath);
       audit('info', 'model.upload.file', 'Uploaded model file indexed', {
         sourcePath: file.path,
-        destinationPath: file.path,
+        destinationPath: targetPath,
         details: { originalName: file.originalname, folder: effectiveFolder || null },
       });
-      results.push({ name: file.originalname, path: file.path });
+      results.push({ name: file.originalname, path: targetPath });
+    }
+    const grouped = findGroupByFolder(effectiveFolder);
+    if (grouped?.id) {
+      await reindexModelFolder(grouped.id).catch((e) => logger.warn(`Post-upload reindex failed: ${e.message}`));
     }
     audit('info', 'model.upload.batch', 'Upload batch completed', {
       destinationPath: effectiveFolder ? path.join(MODELS_DIR, effectiveFolder) : MODELS_DIR,
@@ -597,7 +778,7 @@ router.post('/upload-zip', uploadZip.single('file'), async (req, res) => {
 
     // Determine destination folder
     const destFolder = topFolders.size === 1 ? [...topFolders][0] : groupName.replace(/\s+/g, '_');
-    const destDir = path.join(MODELS_DIR, destFolder);
+    const destDir = path.join(MODELS_DIR, destFolder, 'files');
     await fs.ensureDir(destDir);
 
     // Extract STL/3MF files
@@ -661,10 +842,12 @@ router.post('/upload-folder', uploadFolder.array('files'), async (req, res) => {
   try {
     const destDir = path.join(MODELS_DIR, destFolder);
     await fs.ensureDir(destDir);
+    await fs.ensureDir(path.join(destDir, 'files'));
+    await fs.ensureDir(path.join(destDir, 'images'));
 
     const indexed = [];
     const imageCandidatesByGroup = new Map();
-    const IMAGE_EXTS = ['.png', '.jpg', '.jpeg'];
+    const touchedGroups = new Set();
     for (let i = 0; i < req.files.length; i++) {
       const file = req.files[i];
       const ext = path.extname(file.originalname).toLowerCase();
@@ -677,17 +860,24 @@ router.post('/upload-folder', uploadFolder.array('files'), async (req, res) => {
       if (rootParts[0] === destFolder) rootParts.shift();
       relPath = rootParts.join('/') || file.originalname;
 
-      let destPath;
+      let targetGroup = destFolder;
+      let innerRelPath = relPath;
       if (groupMode === 'split-top-level') {
         if (relPath.includes('/')) {
-          destPath = path.join(MODELS_DIR, relPath);
+          const parts = relPath.split('/').filter(Boolean);
+          targetGroup = parts[0] || destFolder;
+          innerRelPath = parts.slice(1).join('/') || file.originalname;
         } else {
-          // Root-level files still need a grouping folder
-          destPath = path.join(MODELS_DIR, destFolder, relPath);
+          targetGroup = destFolder;
+          innerRelPath = relPath;
         }
-      } else {
-        destPath = path.join(destDir, relPath);
       }
+      touchedGroups.add(targetGroup);
+
+      const bucket = classifyUploadExt(ext);
+      const relSafe = stripKnownContainerPrefix(innerRelPath || file.originalname);
+      const targetBase = path.join(MODELS_DIR, targetGroup, bucket, relSafe);
+      let destPath = await ensureUniquePath(targetBase);
 
       await fs.ensureDir(path.dirname(destPath));
       await fs.move(file.path, destPath, { overwrite: false });
@@ -701,10 +891,10 @@ router.post('/upload-folder', uploadFolder.array('files'), async (req, res) => {
       const relToModels = path.relative(MODELS_DIR, destPath).replace(/\\/g, '/');
       const groupFolder = relToModels.split('/')[0];
 
-      if (['.stl', '.3mf'].includes(ext)) {
+      if (PRINTABLE_EXTS.has(ext)) {
         await indexFile(destPath).catch(e => logger.warn(`Folder index failed: ${e.message}`));
         indexed.push(destPath);
-      } else if (IMAGE_EXTS.includes(ext)) {
+      } else if (IMAGE_EXTS.has(ext)) {
         if (!imageCandidatesByGroup.has(groupFolder)) {
           const imageUrl = '/files/' + encodeURI(relToModels);
           imageCandidatesByGroup.set(groupFolder, imageUrl);
@@ -727,6 +917,12 @@ router.post('/upload-folder', uploadFolder.array('files'), async (req, res) => {
         sourcePath: imageUrl,
         details: { groupFolder },
       });
+    }
+    for (const groupFolder of touchedGroups) {
+      const group = findGroupByFolder(groupFolder);
+      if (group?.id) {
+        await reindexModelFolder(group.id).catch((e) => logger.warn(`Folder post-upload reindex failed: ${e.message}`));
+      }
     }
 
     audit('info', 'model.upload.folder', 'Folder upload completed', {
@@ -813,7 +1009,7 @@ router.delete('/:id', async (req, res) => {
     const model = getModel(req.params.id);
     if (!model) return res.status(404).json({ error: 'Not found' });
     if (req.query.deleteFile === 'true') {
-      for (const f of model.files) {
+      for (const f of getAllModelFiles(model)) {
         await fs.remove(f.filepath).catch(() => {});
         audit('info', 'model.delete.disk', 'Model file removed during model delete', {
           modelId: req.params.id,
@@ -831,13 +1027,13 @@ router.delete('/:id', async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// GET /api/models/:id/download  — downloads primary file
+// GET /api/models/:id/download - downloads primary file
 // GET /api/models/:id/files/:fileId/image - inline image stream for gallery/lightbox
 router.get('/:id/files/:fileId/image', async (req, res) => {
   try {
     const model = getModel(req.params.id);
     if (!model) return res.status(404).json({ error: 'Not found' });
-    const file = model.files.find(f => f.id === req.params.fileId);
+    const file = [...(model.image_files || []), ...(model.asset_files || [])].find(f => f.id === req.params.fileId);
     if (!file) return res.status(404).json({ error: 'File not found' });
 
     const ext = path.extname(file.filename || '').toLowerCase();
@@ -858,7 +1054,7 @@ router.get('/:id/files/:fileId/image', async (req, res) => {
   }
 });
 
-// GET /api/models/:id/download  � downloads primary file
+// GET /api/models/:id/download - downloads primary file
 router.get('/:id/download', async (req, res) => {
   try {
     const model = getModel(req.params.id);

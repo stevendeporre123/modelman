@@ -170,11 +170,35 @@ async function uploadFile(localPath, remoteName) {
 
 // ── Print Control ─────────────────────────────────────────────────────────────
 
-async function sendPrintJob({ localFilePath, filename, plateId = 1, bedType = 'auto', layerHeight = 0.2 }) {
+function buildFilamentPayload(filamentSource) {
+  const src = String(filamentSource || 'auto').trim();
+  if (src === 'external') {
+    return { use_ams: false };
+  }
+  if (src.startsWith('slot:')) {
+    // slot:<unitId>:<slotId> (best-effort hint for Bambu firmware)
+    const parts = src.split(':');
+    const slotId = Number(parts[2]);
+    if (Number.isFinite(slotId) && slotId >= 0) {
+      return { use_ams: true, ams_mapping: [slotId] };
+    }
+  }
+  return { use_ams: printerStatus.ams.length > 0 };
+}
+
+async function sendPrintJob({
+  localFilePath,
+  filename,
+  plateId = 1,
+  bedType = 'auto',
+  layerHeight = 0.2,
+  filamentSource = 'auto',
+}) {
   if (!isConfigured()) throw new Error('Bambu not configured');
 
   const remoteFile = filename || require('path').basename(localFilePath);
   await uploadFile(localFilePath, remoteFile);
+  const filament = buildFilamentPayload(filamentSource);
 
   const sent = publishCommand({
     print: {
@@ -189,7 +213,7 @@ async function sendPrintJob({ localFilePath, filename, plateId = 1, bedType = 'a
       flow_cali: false,
       vibration_cali: true,
       layer_inspect: false,
-      use_ams: printerStatus.ams.length > 0,
+      ...filament,
     },
   });
   if (!sent) throw new Error('MQTT not connected');
@@ -274,6 +298,59 @@ async function testConnection(config) {
   };
 }
 
+async function listCacheFiles() {
+  if (!activeConfig || !activeConfig.host) throw new Error('Bambu host not configured');
+  const client = new ftp.Client();
+  client.ftp.verbose = false;
+  try {
+    await client.access({
+      host: activeConfig.host,
+      port: activeConfig.ftpPort || 990,
+      user: 'bblp',
+      password: activeConfig.accessCode,
+      secure: 'implicit',
+      secureOptions: { rejectUnauthorized: false },
+    });
+    await client.ensureDir('/cache');
+    const listing = await client.list('/cache');
+    return listing
+      .filter((f) => f.isFile)
+      .map((f) => ({
+        name: f.name,
+        size: f.size || 0,
+        rawModifiedAt: f.rawModifiedAt || null,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } finally {
+    client.close();
+  }
+}
+
+function startRemoteFile({ remoteName, plateId = 1, bedType = 'auto', filamentSource = 'auto' }) {
+  const file = String(remoteName || '').trim();
+  if (!file) throw new Error('remoteName is required');
+  const filament = buildFilamentPayload(filamentSource);
+  const sent = publishCommand({
+    print: {
+      sequence_id: String(Date.now()),
+      command: 'project_file',
+      param: `Metadata/plate_${plateId}.gcode`,
+      subtask_name: file,
+      url: `ftp:///cache/${file}`,
+      bed_type: bedType,
+      timelapse: false,
+      bed_leveling: true,
+      flow_cali: false,
+      vibration_cali: true,
+      layer_inspect: false,
+      ...filament,
+    },
+  });
+  if (!sent) throw new Error('MQTT not connected');
+  logger.info(`Remote print start requested: ${file}`);
+  return { success: true, file };
+}
+
 function getStatus()    { return printerStatus; }
 function isConfigured() { return !!(activeConfig && activeConfig.host && activeConfig.serial && activeConfig.accessCode); }
 function getActiveConfig() { return activeConfig ? { ...activeConfig } : null; }
@@ -288,6 +365,8 @@ module.exports = {
   pausePrint,
   resumePrint,
   stopPrint,
+  listCacheFiles,
+  startRemoteFile,
   isConfigured,
   getActiveConfig,
 };

@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
-  ArrowLeft, Star, Printer, Download, Edit2, Save, X, Trash2,
+  ArrowLeft, Star, Printer, Download, Edit2, Save, X, Trash2, Upload,
   Tag, RefreshCw, ExternalLink, Files, Crown, Camera, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { modelsApi, tagsApi, bambuApi } from '../lib/api';
@@ -41,14 +41,17 @@ export default function ModelDetail() {
   const [tagInput, setTagInput] = useState('');
   const [printing, setPrinting] = useState(false);
   const [printStatus, setPrintStatus] = useState(null);
+  const [reindexingFolder, setReindexingFolder] = useState(false);
   const [autoTagging, setAutoTagging] = useState(false);
   const [processingPreview, setProcessingPreview] = useState(false);
   const [autoProcessedId, setAutoProcessedId] = useState(null);
+  const [gcodeUploading, setGcodeUploading] = useState(false);
   const [userRating, setUserRating] = useState(0);
   const [hoverRating, setHoverRating] = useState(0);
   const [studioOpen, setStudioOpen] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryIndex, setGalleryIndex] = useState(0);
+  const gcodeInputRef = useRef(null);
 
   const load = async () => {
     try {
@@ -104,12 +107,9 @@ export default function ModelDetail() {
     }
 
     for (const file of model.files || []) {
-      const lower = String(file.filename || '').toLowerCase();
-      const isImageFile = ['.png', '.jpg', '.jpeg', '.webp'].some(ext => lower.endsWith(ext));
-      const rawImage = isImageFile ? modelsApi.imageUrl(model.id, file.id) : null;
       push({
-        largeSrc: rawImage || file.preview || file.thumbnail,
-        thumbSrc: file.thumbnail || file.preview || rawImage,
+        largeSrc: file.preview || file.thumbnail,
+        thumbSrc: file.thumbnail || file.preview,
         label: file.filename,
         fileId: file.id
       });
@@ -119,14 +119,15 @@ export default function ModelDetail() {
         label: `${file.filename} (preview)`,
         fileId: file.id
       });
-      if (isImageFile) {
-        push({
-          largeSrc: rawImage,
-          thumbSrc: file.thumbnail || rawImage,
-          label: `${file.filename} (image)`,
-          fileId: file.id
-        });
-      }
+    }
+    for (const file of model.image_files || []) {
+      const rawImage = modelsApi.imageUrl(model.id, file.id);
+      push({
+        largeSrc: rawImage,
+        thumbSrc: file.thumbnail || rawImage,
+        label: `${file.filename} (image)`,
+        fileId: file.id
+      });
     }
 
     push({
@@ -203,6 +204,44 @@ export default function ModelDetail() {
     } finally { setPrinting(false); }
   };
 
+  const handleUploadGcode = async (files) => {
+    const file = files?.[0];
+    if (!file || gcodeUploading) return;
+    setGcodeUploading(true);
+    try {
+      await modelsApi.uploadGcode(id, file);
+      await load();
+    } catch (e) {
+      alert(e.message || 'Upload failed');
+    } finally {
+      setGcodeUploading(false);
+      if (gcodeInputRef.current) gcodeInputRef.current.value = '';
+    }
+  };
+
+  const handleReindexFolder = async () => {
+    setReindexingFolder(true);
+    try {
+      const result = await modelsApi.reindexFolder(id);
+      await load();
+      const r = result?.report || {};
+      alert(`Reindex done: ${r.indexedPrintables || 0} printable, ${r.indexedAssets || 0} assets`);
+    } catch (e) {
+      alert(e.message || 'Reindex failed');
+    } finally {
+      setReindexingFolder(false);
+    }
+  };
+
+  const handleSetThumbnailFromImage = async (fileId) => {
+    try {
+      await modelsApi.setThumbnailFromImage(id, fileId);
+      await load();
+    } catch (e) {
+      alert(e.message || 'Failed to set thumbnail');
+    }
+  };
+
   const handleDelete = async () => {
     if (!window.confirm(`Delete "${model.name}" from library?`)) return;
     await modelsApi.delete(id, false);
@@ -255,8 +294,12 @@ export default function ModelDetail() {
   if (!model) return <div style={{ padding: 40 }}>Model not found.</div>;
 
   const primaryFile = model.files?.find(f => f.is_primary) || model.files?.[0];
+  const imageFiles = model.image_files || [];
+  const isGcodeFile = (file) => !!(file && (file.is_gcode_3mf || /\.gcode\.3mf$/i.test(file.filename || '')));
+  const firstGcodeFile = (model.files || []).find(isGcodeFile) || null;
+  const gcodeInfo = firstGcodeFile?.gcode_info || null;
   const currentStatus = STATUSES.find(s => s.value === model.status) || STATUSES[0];
-  const heroImage = primaryFile?.preview || model.thumbnail;
+  const heroImage = model.thumbnail || primaryFile?.preview || primaryFile?.thumbnail;
   const filamentPreset = FILAMENT_OPTIONS.includes(editData.preferred_filament || '')
     ? (editData.preferred_filament || '')
     : '__custom__';
@@ -318,9 +361,28 @@ export default function ModelDetail() {
               <RefreshCw size={14} className={processingPreview ? 'spin' : ''} />
               {processingPreview ? 'Processing Preview...' : 'Process Preview'}
             </button>
+            <button className="btn btn-ghost" style={{ width: '100%', justifyContent: 'center' }} onClick={handleReindexFolder} disabled={reindexingFolder}>
+              <RefreshCw size={14} className={reindexingFolder ? 'spin' : ''} />
+              {reindexingFolder ? 'Reindexing Folder...' : 'Reindex Folder'}
+            </button>
             <button className="btn btn-ghost" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setStudioOpen(true)}>
               <Camera size={14} /> Preview Studio
             </button>
+            <button
+              className="btn btn-ghost"
+              style={{ width: '100%', justifyContent: 'center', color: 'var(--cyan)' }}
+              onClick={() => gcodeInputRef.current?.click()}
+              disabled={gcodeUploading}
+            >
+              <Upload size={14} /> {gcodeUploading ? 'Uploading gcode...' : 'Upload gcode.3mf'}
+            </button>
+            <input
+              ref={gcodeInputRef}
+              type="file"
+              accept=".gcode.3mf,.3mf"
+              style={{ display: 'none' }}
+              onChange={(e) => handleUploadGcode(e.target.files)}
+            />
             <button className="btn btn-ghost" style={{ width: '100%', justifyContent: 'center', color: 'var(--accent)' }}
               onClick={handleDelete}>
               <Trash2 size={14} /> Remove from Library
@@ -345,6 +407,10 @@ export default function ModelDetail() {
               { label: 'Files',  value: `${model.file_count || model.files?.length || 1} file(s)` },
               { label: 'Types',  value: <div style={{ display: 'flex', gap: 3, justifyContent: 'flex-end' }}>{(model.filetypes || []).map(t => <span key={t} className={`badge badge-${t}`}>.{t}</span>)}</div> },
               { label: 'Size',   value: `${((model.filesize || 0) / 1024 / 1024).toFixed(2)} MB` },
+              { label: 'GCode', value: firstGcodeFile ? 'Available' : 'Missing' },
+              { label: 'Print time', value: gcodeInfo?.printTimeText || (gcodeInfo?.printTimeSeconds ? `${Math.round(gcodeInfo.printTimeSeconds / 60)} min` : '-') },
+              { label: 'Filament g', value: gcodeInfo?.filamentWeightGrams != null ? Number(gcodeInfo.filamentWeightGrams).toFixed(2) : '-' },
+              { label: 'Filament mm', value: gcodeInfo?.filamentUsedMm != null ? Number(gcodeInfo.filamentUsedMm).toFixed(0) : '-' },
               { label: 'Filament', value: model.preferred_filament || '-' },
               { label: 'Color mode', value: model.is_multicolor ? 'Multicolor' : 'Single color' },
               { label: 'Prints', value: model.print_count },
@@ -525,12 +591,18 @@ export default function ModelDetail() {
                       : null}
                   </div>
                   <span className={`badge badge-${file.filetype}`}>.{file.filetype}</span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file.filename}</div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--font-mono)' }}>
-                      {(file.filesize / 1024 / 1024).toFixed(2)} MB
-                    </div>
-                  </div>
+	                  <div style={{ flex: 1, minWidth: 0 }}>
+	                    <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file.filename}</div>
+	                    <div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--font-mono)' }}>
+	                      {(file.filesize / 1024 / 1024).toFixed(2)} MB
+	                    </div>
+                      {isGcodeFile(file) && file.gcode_info && (
+                        <div style={{ fontSize: 11, color: 'var(--cyan)', fontFamily: 'var(--font-mono)' }}>
+                          {file.gcode_info.printTimeText || (file.gcode_info.printTimeSeconds ? `${Math.round(file.gcode_info.printTimeSeconds / 60)} min` : '')}
+                          {file.gcode_info.filamentWeightGrams != null ? ` • ${Number(file.gcode_info.filamentWeightGrams).toFixed(2)}g` : ''}
+                        </div>
+                      )}
+	                  </div>
                   {file.is_primary ? (
                     <Crown size={13} color="#ffd60a" title="Primary file" />
                   ) : (
@@ -538,9 +610,9 @@ export default function ModelDetail() {
                       <Crown size={12} />
                     </button>
                   )}
-                  <button className="btn btn-cyan btn-sm" onClick={() => handlePrint(file.id)} disabled={printing}>
-                    <Printer size={12} /> Print
-                  </button>
+	                  <button className="btn btn-cyan btn-sm" onClick={() => handlePrint(file.id)} disabled={printing || !isGcodeFile(file)} title={isGcodeFile(file) ? 'Send to printer' : 'Requires gcode.3mf'}>
+	                    <Printer size={12} /> Print
+	                  </button>
                   <a href={modelsApi.downloadUrl(id, file.id)} className="btn btn-ghost btn-sm">
                     <Download size={12} />
                   </a>
@@ -550,6 +622,39 @@ export default function ModelDetail() {
                   </button>
                 </div>
               )})}
+            </div>
+          )}
+
+          {/* Image files */}
+          {imageFiles.length > 0 && (
+            <div style={{ marginBottom: 24 }}>
+              <div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--font-mono)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 10 }}>
+                Images ({imageFiles.length})
+              </div>
+              {imageFiles.map((file) => {
+                const rawImage = modelsApi.imageUrl(id, file.id);
+                const isCurrentThumb = model.thumbnail === rawImage || model.thumbnail === file.thumbnail || model.thumbnail === file.preview;
+                return (
+                  <div key={file.id} className="card" style={{ padding: '10px 14px', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <img src={rawImage} alt={file.filename} style={{ width: 44, height: 44, borderRadius: 6, objectFit: 'cover', background: 'var(--bg3)' }} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file.filename}</div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--font-mono)' }}>
+                        {(file.filesize / 1024 / 1024).toFixed(2)} MB
+                      </div>
+                    </div>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      style={{ color: isCurrentThumb ? 'var(--cyan)' : 'var(--muted)' }}
+                      onClick={() => handleSetThumbnailFromImage(file.id)}
+                      disabled={isCurrentThumb}
+                      title={isCurrentThumb ? 'Current thumbnail' : 'Set as thumbnail'}
+                    >
+                      <Camera size={12} /> {isCurrentThumb ? 'Thumbnail' : 'Set Thumb'}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
 

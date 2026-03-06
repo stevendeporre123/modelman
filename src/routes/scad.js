@@ -18,6 +18,8 @@ const router = express.Router();
 const SCAD_DIR = process.env.SCAD_DIR || '/data/scad';
 const MODELS_DIR = process.env.MODELS_DIR || '/data/models';
 const execFileAsync = promisify(execFile);
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
+const METADATA_EXTS = new Set(['.json', '.txt', '.md']);
 
 const uploadStorage = multer.diskStorage({
   destination: async (req, file, cb) => {
@@ -31,6 +33,11 @@ const uploadStorage = multer.diskStorage({
 const upload = multer({
   storage: uploadStorage,
   limits: { fileSize: 500 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const ok = ext === '.scad' || IMAGE_EXTS.has(ext) || METADATA_EXTS.has(ext);
+    ok ? cb(null, true) : cb(new Error('Unsupported file type'));
+  },
 });
 
 function toScadUrl(absPath) {
@@ -40,6 +47,42 @@ function toScadUrl(absPath) {
 
 function checksumForPath(filepath) {
   return crypto.createHash('md5').update(filepath).digest('hex');
+}
+
+function classifyUploadExt(ext) {
+  return IMAGE_EXTS.has(String(ext || '').toLowerCase()) ? 'images' : 'files';
+}
+
+function stripKnownContainerPrefix(relPath) {
+  const cleaned = String(relPath || '').replace(/\\/g, '/');
+  const parts = cleaned.split('/').filter(Boolean);
+  if (parts[0] === 'files' || parts[0] === 'images') parts.shift();
+  return parts.join('/') || path.basename(cleaned);
+}
+
+function bucketizeRelativePath(relPath, bucket) {
+  const rel = stripKnownContainerPrefix(relPath);
+  const parts = rel.split('/').filter(Boolean);
+  if (!parts.length) return `${bucket}/upload.bin`;
+  if (parts.length === 1) return `${bucket}/${parts[0]}`;
+  if (parts[1] === 'files' || parts[1] === 'images') parts.splice(1, 1);
+  return [parts[0], bucket, ...parts.slice(1)].join('/');
+}
+
+function normalizeFolderFromRel(rel) {
+  const parts = String(rel || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!parts.length) return null;
+  if (parts[0] === 'files' || parts[0] === 'images') {
+    const rest = parts.slice(1);
+    if (!rest.length) return null;
+    const d = path.dirname(rest.join('/')).replace(/\\/g, '/');
+    return d === '.' ? null : d;
+  }
+  if (parts.length >= 2 && (parts[1] === 'files' || parts[1] === 'images')) {
+    return parts[0] || null;
+  }
+  const dir = path.dirname(parts.join('/')).replace(/\\/g, '/');
+  return dir === '.' ? null : dir;
 }
 
 async function walkFiles(rootDir, ext) {
@@ -68,6 +111,18 @@ async function findSidecarPreview(scadPath) {
   for (const ext of ['.png', '.jpg', '.jpeg']) {
     const candidate = path.join(dir, `${base}${ext}`);
     if (await fs.pathExists(candidate)) return toScadUrl(candidate);
+  }
+  if (path.basename(dir).toLowerCase() === 'files') {
+    const imagesDir = path.join(path.dirname(dir), 'images');
+    for (const ext of ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']) {
+      const candidate = path.join(imagesDir, `${base}${ext}`);
+      if (await fs.pathExists(candidate)) return toScadUrl(candidate);
+    }
+    try {
+      const entries = await fs.readdir(imagesDir, { withFileTypes: true });
+      const firstImage = entries.find((e) => e.isFile() && IMAGE_EXTS.has(path.extname(e.name).toLowerCase()));
+      if (firstImage) return toScadUrl(path.join(imagesDir, firstImage.name));
+    } catch {}
   }
   return null;
 }
@@ -125,7 +180,10 @@ async function syncScadFolder() {
   for (const fp of files) {
     const resolved = path.resolve(fp);
     const rel = path.relative(SCAD_DIR, resolved).replace(/\\/g, '/');
-    const folder = path.dirname(rel) === '.' ? null : path.dirname(rel);
+    const parts = rel.split('/').filter(Boolean);
+    if (parts.includes('.tmp_uploads')) continue;
+    if (parts.includes('images')) continue;
+    const folder = normalizeFolderFromRel(rel);
     const name = path.basename(fp, '.scad').replace(/[_-]+/g, ' ').trim();
     const thumbnail = await ensureScadPreview(fp);
     db.prepare(`
@@ -205,13 +263,11 @@ router.post('/upload', upload.array('files'), async (req, res) => {
     for (let i = 0; i < req.files.length; i++) {
       const f = req.files[i];
       const relRaw = String(relativePaths[i] || f.originalname || path.basename(f.path)).replace(/\\/g, '/').replace(/^\/+/, '');
-      const rel = relRaw.split('/').filter(p => p && p !== '.' && p !== '..').join('/') || path.basename(f.originalname);
-      const target = path.resolve(path.join(SCAD_DIR, rel));
+      const rel = relRaw.split('/').filter(p => p && p !== '.' && p !== '..').join('/') || path.basename(f.originalname || f.path);
+      const ext = path.extname(rel).toLowerCase();
+      const bucket = classifyUploadExt(ext);
+      const target = path.resolve(path.join(SCAD_DIR, bucketizeRelativePath(rel, bucket)));
       if (!target.startsWith(path.resolve(SCAD_DIR))) throw new Error(`Invalid upload path: ${rel}`);
-      if (path.extname(target).toLowerCase() !== '.scad') {
-        await fs.remove(f.path).catch(() => {});
-        continue;
-      }
       await fs.ensureDir(path.dirname(target));
       let dest = target;
       let n = 2;
@@ -273,12 +329,13 @@ router.post('/:id/save-to-library', async (req, res) => {
     const safeFolder = `PARAMETRIC_${String(row.name || 'scad').replace(/[^\w-]+/g, '_')}`;
     const groupId = createModelGroup({ id: uuidv4(), name: row.name, folder: safeFolder, status: 'new' });
     const destDir = path.join(MODELS_DIR, safeFolder);
-    await fs.ensureDir(destDir);
-    const scadDestPath = path.join(destDir, path.basename(src));
+    const filesDir = path.join(destDir, 'files');
+    await fs.ensureDir(filesDir);
+    const scadDestPath = path.join(filesDir, path.basename(src));
     await fs.copy(src, scadDestPath, { overwrite: false });
 
     const parameters = req.body?.parameters && typeof req.body.parameters === 'object' ? req.body.parameters : {};
-    const generatedStlPath = path.join(destDir, `${path.basename(src, path.extname(src))}.stl`);
+    const generatedStlPath = path.join(filesDir, `${path.basename(src, path.extname(src))}.stl`);
     const defArgs = Object.entries(parameters).flatMap(([k, v]) => ['-D', `${k}=${scadLiteral(v)}`]);
     const preferredBin = String(getSettings()?.tools?.openscadBin || '').trim();
     const { binary: openScadCmd } = await resolveOpenScadBin(preferredBin);

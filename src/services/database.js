@@ -6,6 +6,8 @@ const logger = require('./logger');
 
 const DB_PATH = process.env.DB_PATH || '/data/modelman.db';
 let db;
+const PRINTABLE_FILETYPES = new Set(['stl', '3mf']);
+const IMAGE_FILETYPES = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']);
 
 // ── Schema ────────────────────────────────────────────────────────────────────
 
@@ -70,6 +72,9 @@ function createSchema() {
       status       TEXT DEFAULT 'queued',
       progress     REAL DEFAULT 0,
       filament     TEXT,
+      filament_source TEXT,
+      selected_file_id TEXT,
+      estimated_filament_grams REAL,
       layer_height REAL,
       started_at   TEXT,
       finished_at  TEXT,
@@ -136,6 +141,33 @@ function createSchema() {
       created_at          TEXT DEFAULT (datetime('now')),
       updated_at          TEXT DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS filament_spools (
+      id             TEXT PRIMARY KEY,
+      brand          TEXT NOT NULL,
+      type           TEXT NOT NULL,
+      color          TEXT NOT NULL,
+      weight_grams   REAL NOT NULL,
+      remaining_percent REAL DEFAULT 100,
+      ams_slot       INTEGER,
+      purchase_date  TEXT,
+      price          REAL,
+      store          TEXT,
+      created_at     TEXT DEFAULT (datetime('now')),
+      updated_at     TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS filament_usage_events (
+      id             TEXT PRIMARY KEY,
+      spool_id       TEXT REFERENCES filament_spools(id) ON DELETE SET NULL,
+      source_kind    TEXT,
+      source_id      TEXT,
+      print_job_id   TEXT UNIQUE,
+      filename       TEXT,
+      estimated_grams REAL,
+      filament_source TEXT,
+      created_at     TEXT DEFAULT (datetime('now'))
+    );
   `);
 
   // Step 2: add columns that may be missing on older DBs (must run before indexes)
@@ -144,7 +176,17 @@ function createSchema() {
   ensureColumn('models', 'preferred_filament', 'TEXT');
   ensureColumn('models', 'is_multicolor', 'INTEGER DEFAULT 0');
   ensureColumn('model_files', 'preview', 'TEXT');
+  ensureColumn('model_files', 'is_gcode_3mf', 'INTEGER DEFAULT 0');
+  ensureColumn('model_files', 'gcode_info_json', 'TEXT');
+  ensureColumn('print_jobs', 'filament_source', 'TEXT');
+  ensureColumn('print_jobs', 'selected_file_id', 'TEXT');
+  ensureColumn('print_jobs', 'estimated_filament_grams', 'REAL');
   ensureColumn('assemblies', 'tags_json', 'TEXT');
+  ensureColumn('assemblies', 'gcode_filename', 'TEXT');
+  ensureColumn('assemblies', 'gcode_filepath', 'TEXT');
+  ensureColumn('assemblies', 'gcode_info_json', 'TEXT');
+  ensureColumn('filament_spools', 'remaining_percent', 'REAL DEFAULT 100');
+  ensureColumn('filament_spools', 'ams_slot', 'INTEGER');
 
   // Step 3: indexes (after columns exist)
   db.exec(`
@@ -158,6 +200,10 @@ function createSchema() {
     CREATE INDEX IF NOT EXISTS idx_action_log_action  ON action_log(action);
     CREATE INDEX IF NOT EXISTS idx_scad_models_name    ON scad_models(name);
     CREATE INDEX IF NOT EXISTS idx_assemblies_name     ON assemblies(name);
+    CREATE INDEX IF NOT EXISTS idx_filament_store      ON filament_spools(store);
+    CREATE INDEX IF NOT EXISTS idx_filament_brand_type ON filament_spools(brand, type);
+    CREATE INDEX IF NOT EXISTS idx_filament_usage_spool ON filament_usage_events(spool_id, created_at DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_filament_ams_slot ON filament_spools(ams_slot) WHERE ams_slot BETWEEN 1 AND 4;
   `);
 }
 
@@ -291,9 +337,20 @@ function getModel(id) {
   const model = d.prepare('SELECT * FROM models WHERE id = ?').get(id);
   if (!model) return null;
 
-  model.files = d.prepare(
+  const allFiles = d.prepare(
     'SELECT * FROM model_files WHERE model_id = ? ORDER BY is_primary DESC, filename ASC'
-  ).all(id);
+  ).all(id).map((f) => ({
+    ...f,
+    is_gcode_3mf: !!f.is_gcode_3mf,
+    gcode_info: f.gcode_info_json ? safeJsonParse(f.gcode_info_json) : null,
+  }));
+  const printableFiles = allFiles.filter((f) => PRINTABLE_FILETYPES.has(String(f.filetype || '').toLowerCase()));
+  const imageFiles = allFiles.filter((f) => IMAGE_FILETYPES.has(String(f.filetype || '').toLowerCase()));
+  const assetFiles = allFiles.filter((f) => !PRINTABLE_FILETYPES.has(String(f.filetype || '').toLowerCase()));
+
+  model.files = printableFiles;
+  model.image_files = imageFiles;
+  model.asset_files = assetFiles;
 
   model.tags = d.prepare(`
     SELECT t.name FROM tags t
@@ -302,9 +359,9 @@ function getModel(id) {
     ORDER BY t.name
   `).all(id).map(r => r.name);
 
-  model.file_count = model.files.length;
-  model.filetypes = [...new Set(model.files.map(f => f.filetype))];
-  model.filesize = model.files.reduce((s, f) => s + (f.filesize || 0), 0);
+  model.file_count = printableFiles.length;
+  model.filetypes = [...new Set(printableFiles.map(f => f.filetype))];
+  model.filesize = printableFiles.reduce((s, f) => s + (f.filesize || 0), 0);
   return model;
 }
 
@@ -316,7 +373,7 @@ function listModels({ folder, filetype, tag, status, sortBy = 'name', sortDir = 
   if (folder)   { conditions.push('m.folder = ?'); params.push(folder); }
   if (status)   { conditions.push('m.status = ?'); params.push(status); }
   if (filetype) {
-    conditions.push('EXISTS (SELECT 1 FROM model_files mf2 WHERE mf2.model_id=m.id AND mf2.filetype=?)');
+    conditions.push('EXISTS (SELECT 1 FROM model_files mf2 WHERE mf2.model_id=m.id AND mf2.filetype=? AND LOWER(COALESCE(mf2.filetype, \'\')) IN (\'stl\',\'3mf\'))');
     params.push(filetype);
   }
   if (tag) {
@@ -333,9 +390,10 @@ function listModels({ folder, filetype, tag, status, sortBy = 'name', sortDir = 
 
   const rows = d.prepare(`
     SELECT m.*,
-      COUNT(DISTINCT mf.id) as file_count,
-      GROUP_CONCAT(DISTINCT mf.filetype) as filetypes_csv,
-      COALESCE(SUM(mf.filesize), 0) as total_size,
+      COUNT(DISTINCT CASE WHEN LOWER(COALESCE(mf.filetype, '')) IN ('stl','3mf') THEN mf.id END) as file_count,
+      GROUP_CONCAT(DISTINCT CASE WHEN LOWER(COALESCE(mf.filetype, '')) IN ('stl','3mf') THEN mf.filetype END) as filetypes_csv,
+      COALESCE(SUM(CASE WHEN LOWER(COALESCE(mf.filetype, '')) IN ('stl','3mf') THEN mf.filesize ELSE 0 END), 0) as total_size,
+      MAX(COALESCE(mf.is_gcode_3mf, 0)) as has_gcode_3mf,
       GROUP_CONCAT(t.name) as tags_csv
     FROM models m
     LEFT JOIN model_files mf ON mf.model_id = m.id
@@ -353,6 +411,7 @@ function listModels({ folder, filetype, tag, status, sortBy = 'name', sortDir = 
     models: rows.map(r => ({
       ...r,
       filesize: r.total_size,
+      has_gcode_3mf: !!r.has_gcode_3mf,
       filetypes: r.filetypes_csv ? r.filetypes_csv.split(',') : [],
       tags: r.tags_csv ? r.tags_csv.split(',') : [],
     })),
@@ -396,24 +455,49 @@ function incrementPrintCount(modelId) {
 
 // ── Model Files ───────────────────────────────────────────────────────────────
 
-function upsertModelFile({ id, model_id, filename, filepath, filetype, filesize, checksum, thumbnail, preview = null, is_primary = 0 }) {
+function upsertModelFile({
+  id, model_id, filename, filepath, filetype, filesize, checksum, thumbnail,
+  preview = null, is_primary = 0, is_gcode_3mf = 0, gcode_info = null
+}) {
   const d = getDb();
   const existing = d.prepare('SELECT id FROM model_files WHERE filepath=?').get(filepath);
   if (existing) {
     d.prepare(`
       UPDATE model_files SET filesize=@filesize, checksum=@checksum,
         thumbnail=COALESCE(@thumbnail, thumbnail),
-        preview=COALESCE(@preview, preview)
+        preview=COALESCE(@preview, preview),
+        is_gcode_3mf=@is_gcode_3mf,
+        gcode_info_json=@gcode_info_json
       WHERE id=@id
-    `).run({ id: existing.id, filesize, checksum, thumbnail, preview });
+    `).run({
+      id: existing.id,
+      filesize,
+      checksum,
+      thumbnail,
+      preview,
+      is_gcode_3mf: is_gcode_3mf ? 1 : 0,
+      gcode_info_json: gcode_info ? JSON.stringify(gcode_info) : null,
+    });
     return existing.id;
   }
-  // First file for this model → auto primary
   const isPrimary = d.prepare('SELECT COUNT(*) as c FROM model_files WHERE model_id=?').get(model_id).c === 0 ? 1 : is_primary;
   d.prepare(`
-    INSERT INTO model_files (id,model_id,filename,filepath,filetype,filesize,checksum,thumbnail,preview,is_primary)
-    VALUES (@id,@model_id,@filename,@filepath,@filetype,@filesize,@checksum,@thumbnail,@preview,@is_primary)
-  `).run({ id, model_id, filename, filepath, filetype, filesize, checksum, thumbnail, preview, is_primary: isPrimary });
+    INSERT INTO model_files (id,model_id,filename,filepath,filetype,filesize,checksum,thumbnail,preview,is_primary,is_gcode_3mf,gcode_info_json)
+    VALUES (@id,@model_id,@filename,@filepath,@filetype,@filesize,@checksum,@thumbnail,@preview,@is_primary,@is_gcode_3mf,@gcode_info_json)
+  `).run({
+    id,
+    model_id,
+    filename,
+    filepath,
+    filetype,
+    filesize,
+    checksum,
+    thumbnail,
+    preview,
+    is_primary: isPrimary,
+    is_gcode_3mf: is_gcode_3mf ? 1 : 0,
+    gcode_info_json: gcode_info ? JSON.stringify(gcode_info) : null,
+  });
   return id;
 }
 
@@ -552,16 +636,27 @@ function searchModels(query, { limit = 50, offset = 0 } = {}) {
 
 function createPrintJob(job) {
   getDb().prepare(
-    'INSERT INTO print_jobs (id,model_id,status,filament,layer_height) VALUES (@id,@model_id,@status,@filament,@layer_height)'
+    `INSERT INTO print_jobs (
+      id, model_id, status, filament, filament_source, selected_file_id, estimated_filament_grams, layer_height
+    ) VALUES (
+      @id, @model_id, @status, @filament, @filament_source, @selected_file_id, @estimated_filament_grams, @layer_height
+    )`
   ).run(job);
 }
 
 function updatePrintJob(id, data) {
+  const payload = {
+    id,
+    status: data?.status ?? null,
+    progress: data?.progress ?? null,
+    started_at: data?.started_at ?? null,
+    finished_at: data?.finished_at ?? null,
+  };
   getDb().prepare(`
     UPDATE print_jobs SET status=COALESCE(@status,status), progress=COALESCE(@progress,progress),
       started_at=COALESCE(@started_at,started_at), finished_at=COALESCE(@finished_at,finished_at)
     WHERE id=@id
-  `).run({ id, ...data });
+  `).run(payload);
 }
 
 function getPrintJobs(modelId) {

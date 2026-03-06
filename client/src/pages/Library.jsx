@@ -1,6 +1,6 @@
-﻿import { useState, useEffect, useCallback } from 'react';
+﻿import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Grid, List, FolderOpen, Plus } from 'lucide-react';
+import { Grid, List, FolderOpen, Plus, Save, X } from 'lucide-react';
 import feather from 'feather-icons';
 import { modelsApi, tagsApi } from '../lib/api';
 import ModelCard from '../components/ModelCard';
@@ -45,6 +45,11 @@ export default function Library() {
   const [bulkDeleteFiles, setBulkDeleteFiles] = useState(false);
   const [bulkRunning, setBulkRunning] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [editingModel, setEditingModel] = useState(null);
+  const [editBusy, setEditBusy] = useState(false);
+  const [gcodeUploadModelId, setGcodeUploadModelId] = useState(null);
+  const [gcodeUploading, setGcodeUploading] = useState(false);
+  const gcodeInputRef = useRef(null);
 
   const folder = searchParams.get('folder') || '';
   const tag = searchParams.get('tag') || '';
@@ -133,7 +138,7 @@ export default function Library() {
   const tableRows = models.map((m) => {
     const thumb = m.thumbnail
       ? `<img src="${m.thumbnail}" alt="" style="width:40px;height:40px;border-radius:6px;object-fit:cover;background:#171822" />`
-      : `<div style="width:40px;height:40px;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#171822;color:#7b7e93;font-size:10px;">${escapeHtml((m.filetypes?.[0] || 'stl').toUpperCase())}</div>`;
+      : `<img src="/logo/modelman_logo_64.png" alt="" style="width:40px;height:40px;border-radius:6px;object-fit:contain;background:#25293a;border:1px solid rgba(255,255,255,0.18);padding:2px;opacity:0.98" />`;
 
     const types = (m.filetypes || []).map((t) => `<span class="badge badge-${escapeHtml(t)}">.${escapeHtml(t)}</span>`).join(' ');
     const tagsInline = (m.tags || []).slice(0, 3).map((t) => `<span class="tag" style="font-size:10px;cursor:default;">#${escapeHtml(t)}</span>`).join(' ');
@@ -149,8 +154,9 @@ export default function Library() {
       tags: tagsInline,
       actions: `
         <div style="display:flex;gap:6px;justify-content:flex-end;">
-          <a href="/library/${m.id}" data-action="view" data-id="${m.id}" class="btn btn-ghost btn-sm" title="View" style="padding:5px 8px;line-height:0;">${featherSvg('eye')}</a>
-          <a href="${modelsApi.downloadUrl(m.id)}" data-action="download" data-id="${m.id}" class="btn btn-ghost btn-sm" title="Download" style="padding:5px 8px;line-height:0;">${featherSvg('download')}</a>
+          <button type="button" data-action="upload-gcode" data-id="${m.id}" class="btn btn-ghost btn-sm" title="Upload gcode.3mf" style="padding:5px 8px;line-height:0;color:var(--cyan);">${featherSvg('upload')}</button>
+          <button type="button" data-action="edit" data-id="${m.id}" class="btn btn-ghost btn-sm" title="Edit" style="padding:5px 8px;line-height:0;">${featherSvg('edit-2')}</button>
+          <a href="${modelsApi.downloadUrl(m.id)}" class="btn btn-ghost btn-sm" title="Download" style="padding:5px 8px;line-height:0;">${featherSvg('download')}</a>
           <button type="button" data-action="delete" data-id="${m.id}" class="btn btn-ghost btn-sm" style="color:var(--accent);padding:5px 8px;line-height:0;" title="Delete">${featherSvg('trash-2')}</button>
         </div>
       `,
@@ -158,6 +164,16 @@ export default function Library() {
   });
 
   const handleTableAction = async (action, modelId) => {
+    if (action === 'upload-gcode') {
+      setGcodeUploadModelId(modelId);
+      gcodeInputRef.current?.click();
+      return;
+    }
+    if (action === 'edit') {
+      const model = models.find((m) => m.id === modelId);
+      if (model) setEditingModel(model);
+      return;
+    }
     if (action !== 'delete') return;
     const model = models.find((m) => m.id === modelId);
     if (!model) return;
@@ -175,6 +191,22 @@ export default function Library() {
       if (checked) return prev.includes(modelId) ? prev : [...prev, modelId];
       return prev.filter((x) => x !== modelId);
     });
+  };
+
+  const onUploadGcode = async (files) => {
+    const file = files?.[0];
+    if (!file || !gcodeUploadModelId || gcodeUploading) return;
+    setGcodeUploading(true);
+    try {
+      await modelsApi.uploadGcode(gcodeUploadModelId, file);
+      await load();
+    } catch (err) {
+      alert(err.message || 'Upload failed');
+    } finally {
+      setGcodeUploading(false);
+      setGcodeUploadModelId(null);
+      if (gcodeInputRef.current) gcodeInputRef.current.value = '';
+    }
   };
 
   return (
@@ -301,6 +333,33 @@ export default function Library() {
       {showCreateModal && (
         <UploadModal onClose={() => { setShowCreateModal(false); load(); }} />
       )}
+      <input
+        ref={gcodeInputRef}
+        type="file"
+        accept=".gcode.3mf,.3mf"
+        style={{ display: 'none' }}
+        onChange={(e) => onUploadGcode(e.target.files)}
+      />
+
+      {editingModel && (
+        <ModelEditModal
+          model={editingModel}
+          busy={editBusy}
+          onClose={() => setEditingModel(null)}
+          onSave={async (patch) => {
+            setEditBusy(true);
+            try {
+              const { tags, ...metaPatch } = patch;
+              await modelsApi.update(editingModel.id, metaPatch);
+              await tagsApi.set(editingModel.id, tags);
+              await load();
+              setEditingModel(null);
+            } finally {
+              setEditBusy(false);
+            }
+          }}
+        />
+      )}
 
       {totalPages > 1 && (
         <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 32 }}>
@@ -309,6 +368,73 @@ export default function Library() {
           <button className="btn btn-ghost btn-sm" disabled={page === totalPages} onClick={() => setPage((p) => p + 1)}>Next {'->'}</button>
         </div>
       )}
+    </div>
+  );
+}
+
+function ModelEditModal({ model, busy, onClose, onSave }) {
+  const [name, setName] = useState(model.name || '');
+  const [description, setDescription] = useState(model.description || '');
+  const [designer, setDesigner] = useState(model.designer || '');
+  const [sourceUrl, setSourceUrl] = useState(model.source_url || '');
+  const [status, setStatus] = useState(model.status || 'new');
+  const [preferredFilament, setPreferredFilament] = useState(model.preferred_filament || '');
+  const [isMulticolor, setIsMulticolor] = useState(!!model.is_multicolor);
+  const [tagsText, setTagsText] = useState((model.tags || []).join(', '));
+
+  useEffect(() => {
+    setName(model.name || '');
+    setDescription(model.description || '');
+    setDesigner(model.designer || '');
+    setSourceUrl(model.source_url || '');
+    setStatus(model.status || 'new');
+    setPreferredFilament(model.preferred_filament || '');
+    setIsMulticolor(!!model.is_multicolor);
+    setTagsText((model.tags || []).join(', '));
+  }, [model]);
+
+  const save = async () => {
+    await onSave({
+      name: name.trim(),
+      description,
+      designer: designer.trim(),
+      source_url: sourceUrl.trim(),
+      status,
+      preferred_filament: preferredFilament.trim(),
+      is_multicolor: isMulticolor,
+      tags: tagsText.split(',').map((t) => t.trim()).filter(Boolean),
+    });
+  };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1400, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+      <div className="card" style={{ width: 'min(760px, 96vw)', padding: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+          <div style={{ fontWeight: 700 }}>Edit Model</div>
+          <button className="btn btn-ghost btn-sm" onClick={onClose} disabled={busy}><X size={14} /></button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" />
+          <select value={status} onChange={(e) => setStatus(e.target.value)}>
+            {STATUSES.filter((s) => s.value).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+          </select>
+          <input value={designer} onChange={(e) => setDesigner(e.target.value)} placeholder="Designer" />
+          <input value={preferredFilament} onChange={(e) => setPreferredFilament(e.target.value)} placeholder="Preferred filament" />
+          <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} style={{ gridColumn: '1 / span 2' }} placeholder="Source URL" />
+          <input value={tagsText} onChange={(e) => setTagsText(e.target.value)} style={{ gridColumn: '1 / span 2' }} placeholder="Tags (comma separated)" />
+          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} style={{ gridColumn: '1 / span 2' }} placeholder="Description" />
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+            <input type="checkbox" checked={isMulticolor} onChange={(e) => setIsMulticolor(e.target.checked)} />
+            Multicolor
+          </label>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn btn-primary" onClick={save} disabled={busy}><Save size={13} /> Save</button>
+        </div>
+      </div>
     </div>
   );
 }

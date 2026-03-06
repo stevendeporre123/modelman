@@ -168,7 +168,7 @@ export default function OpenScadPage() {
     id: item.id,
     preview: item.thumbnail
       ? `<img src="${item.thumbnail}" alt="" style="width:40px;height:40px;border-radius:6px;object-fit:cover;background:#171822" />`
-      : '<div style="width:40px;height:40px;border-radius:6px;background:#171822"></div>',
+      : '<img src="/logo/modelman_logo_64.png" alt="" style="width:40px;height:40px;border-radius:6px;object-fit:contain;background:#25293a;border:1px solid rgba(255,255,255,0.18);padding:2px;opacity:0.98" />',
     name: `<div style="font-weight:600;">${esc(item.name)}</div><div style="font-size:11px;color:var(--muted)">${esc(item.filename)}</div>`,
     rating: item.rating > 0 ? Number(item.rating).toFixed(1) : '-',
     actions: `<div style="display:flex;gap:6px;justify-content:flex-end;">
@@ -191,7 +191,7 @@ export default function OpenScadPage() {
       <div className="card" style={{ padding: 14, marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <label className="btn btn-ghost btn-sm">
           <Upload size={13} /> Upload SCAD
-          <input type="file" accept=".scad" multiple style={{ display: 'none' }} onChange={(e) => upload(e.target.files)} />
+          <input type="file" accept=".scad,.png,.jpg,.jpeg,.webp,.gif,.bmp,.json,.txt,.md" multiple style={{ display: 'none' }} onChange={(e) => upload(e.target.files)} />
         </label>
         <label className="btn btn-ghost btn-sm">
           <FolderOpen size={13} /> Upload Folder

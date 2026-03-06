@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, NavLink } from 'react-router-dom';
 import {
-  Box, Printer, Trash2, BarChart2, Upload, Settings, Zap, FileText, SlidersHorizontal, Layers, Wifi, WifiOff
+  Box, Printer, Trash2, BarChart2, Upload, Settings, FileText, SlidersHorizontal, Layers, Wifi, WifiOff, Droplets
 } from 'lucide-react';
 import Library from './pages/Library';
 import ModelDetail from './pages/ModelDetail';
@@ -13,6 +13,7 @@ import LogsPage from './pages/LogsPage';
 import UploadModal from './components/UploadModal';
 import OpenScadPage from './pages/OpenScadPage';
 import AssembliesPage from './pages/AssembliesPage';
+import FilamentPage from './pages/FilamentPage';
 import { bambuApi } from './lib/api';
 
 function Sidebar({ onUpload }) {
@@ -42,6 +43,7 @@ function Sidebar({ onUpload }) {
     { to: '/library', icon: Box,       label: 'Library' },
     { to: '/scad',    icon: SlidersHorizontal, label: 'OpenSCAD' },
     { to: '/assemblies', icon: Layers, label: 'Assemblies' },
+    { to: '/filament', icon: Droplets, label: 'Filament' },
     { to: '/printer', icon: Printer,   label: 'Printer' },
     { to: '/cleanup', icon: Trash2,    label: 'Cleanup' },
     { to: '/logs',    icon: FileText,  label: 'Logs' },
@@ -56,10 +58,10 @@ function Sidebar({ onUpload }) {
       <div style={{ padding: '20px 16px 12px', borderBottom: '1px solid var(--border)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <div style={{
-            width: 32, height: 32, background: 'var(--accent)', borderRadius: 6,
+            width: 40, height: 40, background: 'rgba(255,255,255,0.12)', borderRadius: 8, border: '1px solid rgba(255,255,255,0.16)',
             display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
           }}>
-            <Zap size={16} color="#fff" />
+            <img src="/logo/modelman_logo_64.png" alt="ModelMan logo" style={{ width: 30, height: 30, objectFit: 'contain' }} />
           </div>
           <div>
             <div style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 15, lineHeight: 1 }}>
@@ -140,6 +142,7 @@ function App() {
             <Route path="/library/:id" element={<ModelDetail />} />
             <Route path="/scad"        element={<OpenScadPage />} />
             <Route path="/assemblies"  element={<AssembliesPage />} />
+            <Route path="/filament"    element={<FilamentPage />} />
             <Route path="/printer"     element={<BambuPanel />} />
             <Route path="/cleanup"     element={<CleanupPanel />} />
             <Route path="/logs"        element={<LogsPage />} />

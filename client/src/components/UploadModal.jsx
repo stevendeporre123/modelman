@@ -58,7 +58,13 @@ function FilesTab({ onResults }) {
 
   const addFiles = (newFiles) => {
     const valid = Array.from(newFiles).filter(f =>
-      f.name.toLowerCase().endsWith('.stl') || f.name.toLowerCase().endsWith('.3mf')
+      f.name.toLowerCase().endsWith('.stl')
+      || f.name.toLowerCase().endsWith('.3mf')
+      || f.name.toLowerCase().endsWith('.png')
+      || f.name.toLowerCase().endsWith('.jpg')
+      || f.name.toLowerCase().endsWith('.jpeg')
+      || f.name.toLowerCase().endsWith('.webp')
+      || f.name.toLowerCase().endsWith('.json')
     );
     setFiles(prev => [...prev, ...valid]);
   };
@@ -78,8 +84,8 @@ function FilesTab({ onResults }) {
   return (
     <>
       <DropZone
-        accept=".stl,.3mf"
-        label="Drop .stl or .3mf files here"
+        accept=".stl,.3mf,.png,.jpg,.jpeg,.webp,.json"
+        label="Drop model files (.stl/.3mf), images, or .json metadata"
         inputRef={inputRef}
         onFiles={addFiles}
       />
@@ -119,11 +125,23 @@ function FolderTab({ onResults }) {
       const relativePaths = files.map(f => f.webkitRelativePath || f.name);
       const validFiles = files.filter(f => {
         const ext = f.name.toLowerCase();
-        return ext.endsWith('.stl') || ext.endsWith('.3mf');
+        return ext.endsWith('.stl')
+          || ext.endsWith('.3mf')
+          || ext.endsWith('.png')
+          || ext.endsWith('.jpg')
+          || ext.endsWith('.jpeg')
+          || ext.endsWith('.webp')
+          || ext.endsWith('.json');
       });
       const validPaths = relativePaths.filter((_, i) => {
         const ext = files[i].name.toLowerCase();
-        return ext.endsWith('.stl') || ext.endsWith('.3mf');
+        return ext.endsWith('.stl')
+          || ext.endsWith('.3mf')
+          || ext.endsWith('.png')
+          || ext.endsWith('.jpg')
+          || ext.endsWith('.jpeg')
+          || ext.endsWith('.webp')
+          || ext.endsWith('.json');
       });
       const groupName = relativePaths[0]?.split('/')[0] || '';
       const res = await modelsApi.uploadFolder(validFiles, validPaths, groupName, groupMode);
@@ -134,7 +152,16 @@ function FolderTab({ onResults }) {
     } finally { setUploading(false); }
   };
 
-  const validCount = files.filter(f => f.name.toLowerCase().endsWith('.stl') || f.name.toLowerCase().endsWith('.3mf')).length;
+  const validCount = files.filter((f) => {
+    const ext = f.name.toLowerCase();
+    return ext.endsWith('.stl')
+      || ext.endsWith('.3mf')
+      || ext.endsWith('.png')
+      || ext.endsWith('.jpg')
+      || ext.endsWith('.jpeg')
+      || ext.endsWith('.webp')
+      || ext.endsWith('.json');
+  }).length;
 
   return (
     <>
@@ -151,7 +178,7 @@ function FolderTab({ onResults }) {
         </p>
         <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
           {groupMode === 'single'
-            ? 'All .stl and .3mf files inside will be treated as one model'
+            ? 'All model/image/metadata files inside will be grouped as one model'
             : 'Top-level subfolders will become separate model groups'}
         </p>
         <input ref={inputRef} type="file" webkitdirectory="" multiple
@@ -270,23 +297,26 @@ function FileList({ files, onRemove }) {
   if (!files.length) return null;
   return (
     <div style={{ marginBottom: 16, maxHeight: 160, overflowY: 'auto' }}>
-      {files.map((f, i) => (
-        <div key={i} style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          padding: '5px 10px', background: 'var(--bg3)', borderRadius: 5, marginBottom: 3
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className={`badge badge-${f.name.toLowerCase().endsWith('.3mf') ? '3mf' : 'stl'}`}>
-              .{f.name.split('.').pop().toUpperCase()}
-            </span>
-            <span style={{ fontSize: 12 }}>{f.name}</span>
+      {files.map((f, i) => {
+        const ext = f.name.split('.').pop().toLowerCase();
+        return (
+          <div key={i} style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            padding: '5px 10px', background: 'var(--bg3)', borderRadius: 5, marginBottom: 3
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className={`badge badge-${ext === '3mf' ? '3mf' : (ext === 'stl' ? 'stl' : 'meta')}`}>
+                .{ext.toUpperCase()}
+              </span>
+              <span style={{ fontSize: 12 }}>{f.name}</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 11, color: 'var(--muted)' }}>{(f.size / 1024 / 1024).toFixed(1)}MB</span>
+              <button onClick={() => onRemove(i)} style={{ color: 'var(--muted)' }}><X size={12} /></button>
+            </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 11, color: 'var(--muted)' }}>{(f.size / 1024 / 1024).toFixed(1)}MB</span>
-            <button onClick={() => onRemove(i)} style={{ color: 'var(--muted)' }}><X size={12} /></button>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
