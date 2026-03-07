@@ -373,6 +373,18 @@ export default function SettingsPage() {
             style={{ width: '100%', fontFamily: 'var(--font-mono)', fontSize: 12 }}
           />
         </div>
+        <div style={{ marginBottom: 12 }}>
+          <label style={{ display: 'block', fontSize: 12, color: 'var(--muted)', marginBottom: 4 }}>Bambu Studio binary path</label>
+          <input
+            value={tools.bambuStudioBin || ''}
+            onChange={e => setSettings(s => ({ ...s, tools: { ...(s.tools || {}), bambuStudioBin: e.target.value } }))}
+            placeholder="C:\\Program Files\\Bambu Studio\\bambu-studio.exe or /usr/bin/bambu-studio"
+            style={{ width: '100%', fontFamily: 'var(--font-mono)', fontSize: 12 }}
+          />
+          <p style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+            Leave blank to auto-detect from common installation paths.
+          </p>
+        </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <SaveBtn section="tools" onClick={() => saveSection('tools', { tools })} />
           <button

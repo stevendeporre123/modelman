@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs-extra');
 const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
+const { spawn } = require('child_process');
 const {
   listModels, getModel, updateModelMeta, rateModel, deleteModel,
   deleteModelFile, setPrimaryFile, getFolders, getPrintJobs,
@@ -12,6 +13,8 @@ const {
 const { indexFile, processIncomingFolder, reindexModelFolder } = require('../services/watcher');
 const logger = require('../services/logger');
 const { audit } = require('../services/audit');
+const { getSettings } = require('../services/settings');
+const { resolveBambuStudioBin } = require('../services/openscad');
 const { generateStlPreviews, generateThumbnail } = require('../services/thumbnail');
 const { isGcode3mfName, extractGcode3mfInfo } = require('../services/gcode3mf');
 
@@ -1106,6 +1109,37 @@ router.get('/:id/download/:fileId', async (req, res) => {
     });
     res.download(resolvedPath, file.filename);
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ── Open in Bambu Studio ──────────────────────────────────────────────────────
+
+router.post('/:id/open-in-slicer', async (req, res) => {
+  try {
+    const model = getModel(req.params.id);
+    if (!model) return res.status(404).json({ error: 'Not found' });
+
+    // Pick the primary printable file (STL or 3MF)
+    const primary = model.files?.find(f => f.is_primary) || model.files?.[0];
+    if (!primary) return res.status(400).json({ error: 'No printable file found for this model' });
+    if (!await fs.pathExists(primary.filepath)) {
+      return res.status(404).json({ error: 'File not found on disk: ' + primary.filepath });
+    }
+
+    const settings = getSettings();
+    const bin = await resolveBambuStudioBin(settings?.tools?.bambuStudioBin || '');
+
+    // Launch detached so the server doesn't wait for the slicer to close
+    spawn(bin, [primary.filepath], { detached: true, stdio: 'ignore' }).unref();
+
+    audit('info', 'model.open-in-slicer', 'Opened model in Bambu Studio', {
+      modelId: model.id,
+      filepath: primary.filepath,
+      binary: bin,
+    });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 module.exports = router;

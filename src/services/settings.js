@@ -42,7 +42,8 @@ function getDefaults() {
       cron: process.env.CLEANUP_CRON || '0 2 * * *',
     },
     tools: {
-      openscadBin: process.env.OPENSCAD_BIN || '',
+      openscadBin:     process.env.OPENSCAD_BIN      || '',
+      bambuStudioBin:  process.env.BAMBU_STUDIO_BIN  || '',
     },
   };
 }

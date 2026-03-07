@@ -16,9 +16,13 @@ const { audit } = require('./audit');
 const { isGcode3mfName, extractGcode3mfInfo } = require('./gcode3mf');
 
 const MODELS_DIR = process.env.MODELS_DIR || '/data/models';
+const SCAD_DIR = process.env.SCAD_DIR || '/data/scad';
+const ASSEMBLIES_DIR = process.env.ASSEMBLIES_DIR || '/data/assemblies';
 const SUPPORTED = ['.stl', '.3mf'];
+const SCAD_EXTS = new Set(['.scad']);
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
 const METADATA_EXTS = new Set(['.json', '.txt', '.md']);
+const INCOMING_DEFAULT_FOLDERS = ['New', 'to test', 'to adapt', 'approved', 'garbage', 'assemblies'];
 
 let mainWatcher;
 let incomingWatcher;
@@ -282,6 +286,9 @@ async function getOrCreateGroup(filepath, ext) {
 function startWatcher() {
   fs.ensureDirSync(MODELS_DIR);
   fs.ensureDirSync(path.join(MODELS_DIR, 'INCOMING'));
+  for (const folder of INCOMING_DEFAULT_FOLDERS) {
+    fs.ensureDirSync(path.join(MODELS_DIR, 'INCOMING', folder));
+  }
 
   mainWatcher = chokidar.watch(`${MODELS_DIR}/**/*.{stl,3mf,STL,3MF}`, {
     persistent: true,
@@ -356,22 +363,38 @@ function toSafeFolderName(value) {
 async function processIncomingFolder() {
   const incomingDir = path.join(MODELS_DIR, 'INCOMING');
   await fs.ensureDir(incomingDir);
+  for (const folder of INCOMING_DEFAULT_FOLDERS) {
+    await fs.ensureDir(path.join(incomingDir, folder));
+  }
   const entries = await fs.readdir(incomingDir, { withFileTypes: true });
   const report = { processed: 0, skipped: 0, errors: [], items: [] };
 
   for (const entry of entries) {
     const src = path.join(incomingDir, entry.name);
+    const category = normalizeIncomingCategory(entry.name);
+    if (entry.isDirectory() && category) {
+      try {
+        const nested = await processIncomingCategoryDir(src, category);
+        report.processed += nested.processed;
+        report.skipped += nested.skipped;
+        report.items.push(...nested.items);
+      } catch (err) {
+        report.errors.push({ item: entry.name, error: err.message });
+      }
+      continue;
+    }
+
     try {
       if (entry.isDirectory()) {
-        const result = await processIncomingDirectory(src, entry.name);
+        const result = await processIncomingDirectory(src, entry.name, { mode: 'model', status: null });
         report.items.push(result);
       } else {
         const ext = path.extname(entry.name).toLowerCase();
         if (ext === '.zip') {
-          const result = await processIncomingZip(src, entry.name);
+          const result = await processIncomingZip(src, entry.name, { mode: 'model', status: null });
           report.items.push(result);
-        } else if (SUPPORTED.includes(ext) || IMAGE_EXTS.has(ext) || METADATA_EXTS.has(ext)) {
-          const result = await processIncomingSingleFile(src, entry.name);
+        } else if (SUPPORTED.includes(ext) || IMAGE_EXTS.has(ext) || METADATA_EXTS.has(ext) || SCAD_EXTS.has(ext)) {
+          const result = await processIncomingSingleFile(src, entry.name, { mode: chooseIncomingMode(ext, null), status: null });
           report.items.push(result);
         } else {
           report.skipped += 1;
@@ -404,6 +427,29 @@ function classifyIncomingBucket(ext) {
   return 'files';
 }
 
+function normalizeIncomingCategory(name) {
+  const normalized = String(name || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (normalized === 'new') return 'new';
+  if (normalized === 'to test') return 'to_test';
+  if (normalized === 'to adapt') return 'to_adapt';
+  if (normalized === 'approved') return 'accepted';
+  if (normalized === 'garbage') return 'garbage';
+  if (normalized === 'assemblies') return 'assemblies';
+  return null;
+}
+
+function chooseIncomingMode(ext, category) {
+  const e = String(ext || '').toLowerCase();
+  if (SCAD_EXTS.has(e)) return 'scad';
+  if (category === 'assemblies') return 'assembly';
+  return 'model';
+}
+
+function incomingStatusFromCategory(category) {
+  if (!category || category === 'assemblies') return null;
+  return category;
+}
+
 function stripContainerPrefix(relPath) {
   const cleaned = String(relPath || '').replace(/\\/g, '/');
   const parts = cleaned.split('/').filter(Boolean);
@@ -411,58 +457,110 @@ function stripContainerPrefix(relPath) {
   return parts.join('/') || path.basename(cleaned);
 }
 
-async function processIncomingSingleFile(srcFile, name) {
+async function processIncomingSingleFile(srcFile, name, options = {}) {
   const ext = path.extname(name);
+  const mode = options.mode || 'model';
+  const status = options.status || null;
   const base = path.basename(name, ext);
-  const groupFolder = await ensureUniqueFolderInModels(toSafeFolderName(base) || `incoming_${Date.now()}`);
-  const bucket = classifyIncomingBucket(ext.toLowerCase());
-  const destPath = path.join(MODELS_DIR, groupFolder, bucket, path.basename(name));
-  await fs.ensureDir(path.dirname(destPath));
-  await fs.move(srcFile, destPath, { overwrite: false });
-  if (SUPPORTED.includes(ext.toLowerCase())) await indexFile(destPath);
-  else await indexAssetFile(destPath);
+
+  let groupFolder = null;
+  let destPath = null;
+  const lowerExt = ext.toLowerCase();
+  if (mode === 'scad' || SCAD_EXTS.has(lowerExt)) {
+    groupFolder = await ensureUniqueFolderInTarget(SCAD_DIR, toSafeFolderName(base) || `incoming_${Date.now()}`);
+    const bucket = classifyIncomingBucket(lowerExt);
+    destPath = path.join(SCAD_DIR, groupFolder, bucket, path.basename(name));
+    await fs.ensureDir(path.dirname(destPath));
+    await fs.move(srcFile, destPath, { overwrite: false });
+  } else if (mode === 'assembly') {
+    groupFolder = await ensureUniqueFolderInTarget(ASSEMBLIES_DIR, toSafeFolderName(base) || `incoming_${Date.now()}`);
+    const bucket = classifyIncomingBucket(lowerExt);
+    destPath = path.join(ASSEMBLIES_DIR, groupFolder, bucket, path.basename(name));
+    await fs.ensureDir(path.dirname(destPath));
+    await fs.move(srcFile, destPath, { overwrite: false });
+  } else {
+    groupFolder = await ensureUniqueFolderInTarget(MODELS_DIR, toSafeFolderName(base) || `incoming_${Date.now()}`);
+    const bucket = classifyIncomingBucket(lowerExt);
+    destPath = path.join(MODELS_DIR, groupFolder, bucket, path.basename(name));
+    await fs.ensureDir(path.dirname(destPath));
+    await fs.move(srcFile, destPath, { overwrite: false });
+    if (SUPPORTED.includes(lowerExt)) {
+      await indexFile(destPath);
+      if (status) {
+        const group = findGroupByFolder(groupFolder);
+        if (group?.id) updateModelMeta(group.id, { status });
+      }
+    } else if (IMAGE_EXTS.has(lowerExt) || METADATA_EXTS.has(lowerExt)) {
+      const gid = await indexAssetFile(destPath);
+      if (status && gid) updateModelMeta(gid, { status });
+    }
+  }
+
   audit('info', 'incoming.process.file', 'Processed INCOMING model file', {
     sourcePath: srcFile,
     destinationPath: destPath,
-    details: { group: groupFolder, bucket },
+    details: { group: groupFolder, mode, status },
   });
-  return { type: 'file', source: srcFile, destination: destPath, group: groupFolder };
+  return {
+    type: 'file', source: srcFile, destination: destPath, group: groupFolder, mode, status,
+  };
 }
 
-async function processIncomingDirectory(srcDir, name) {
-  const groupFolder = await ensureUniqueFolderInModels(toSafeFolderName(name) || `incoming_${Date.now()}`);
-  const destRoot = path.join(MODELS_DIR, groupFolder);
+async function processIncomingDirectory(srcDir, name, options = {}) {
+  const mode = options.mode || 'model';
+  const status = options.status || null;
+  const targetRoot = mode === 'assembly' ? ASSEMBLIES_DIR : (mode === 'scad' ? SCAD_DIR : MODELS_DIR);
+  const groupFolder = await ensureUniqueFolderInTarget(targetRoot, toSafeFolderName(name) || `incoming_${Date.now()}`);
+  const destRoot = path.join(targetRoot, groupFolder);
   await fs.ensureDir(destRoot);
 
   const files = await walkFiles(srcDir);
   let moved = 0;
   for (const file of files) {
     const ext = path.extname(file).toLowerCase();
-    if (!SUPPORTED.includes(ext) && !IMAGE_EXTS.has(ext) && !METADATA_EXTS.has(ext)) continue;
+    const effMode = chooseIncomingMode(ext, mode === 'assembly' ? 'assemblies' : null);
+    if (!SUPPORTED.includes(ext) && !IMAGE_EXTS.has(ext) && !METADATA_EXTS.has(ext) && !SCAD_EXTS.has(ext)) continue;
     const rel = stripContainerPrefix(path.relative(srcDir, file));
     const bucket = classifyIncomingBucket(ext);
-    const destPath = path.join(destRoot, bucket, rel);
+    const effRoot = effMode === 'assembly' ? ASSEMBLIES_DIR : (effMode === 'scad' ? SCAD_DIR : destRoot);
+    const destPath = effMode === 'model'
+      ? path.join(destRoot, bucket, rel)
+      : path.join(effRoot, groupFolder, bucket, rel);
     await fs.ensureDir(path.dirname(destPath));
     await fs.move(file, destPath, { overwrite: false });
-    if (SUPPORTED.includes(ext)) await indexFile(destPath);
-    else await indexAssetFile(destPath);
+    if (effMode === 'model') {
+      if (SUPPORTED.includes(ext)) {
+        await indexFile(destPath);
+      } else if (IMAGE_EXTS.has(ext) || METADATA_EXTS.has(ext)) {
+        await indexAssetFile(destPath);
+      }
+    }
     moved += 1;
     audit('info', 'incoming.process.dir.file', 'Processed INCOMING subfolder file', {
       sourcePath: file,
       destinationPath: destPath,
-      details: { group: groupFolder, bucket },
+      details: { group: groupFolder, bucket, mode: effMode, status },
     });
   }
+  if (mode === 'model' && status) {
+    const group = findGroupByFolder(groupFolder);
+    if (group?.id) updateModelMeta(group.id, { status });
+  }
   await fs.remove(srcDir).catch(() => {});
-  return { type: 'directory', source: srcDir, destination: destRoot, group: groupFolder, files: moved };
+  return {
+    type: 'directory', source: srcDir, destination: destRoot, group: groupFolder, files: moved, mode, status,
+  };
 }
 
-async function processIncomingZip(srcZip, name) {
+async function processIncomingZip(srcZip, name, options = {}) {
   const AdmZip = require('adm-zip');
   const ext = path.extname(name);
   const base = path.basename(name, ext);
-  const groupFolder = await ensureUniqueFolderInModels(toSafeFolderName(base) || `incoming_${Date.now()}`);
-  const destRoot = path.join(MODELS_DIR, groupFolder);
+  const mode = options.mode || 'model';
+  const status = options.status || null;
+  const targetRoot = mode === 'assembly' ? ASSEMBLIES_DIR : (mode === 'scad' ? SCAD_DIR : MODELS_DIR);
+  const groupFolder = await ensureUniqueFolderInTarget(targetRoot, toSafeFolderName(base) || `incoming_${Date.now()}`);
+  const destRoot = path.join(targetRoot, groupFolder);
   await fs.ensureDir(destRoot);
 
   const zip = new AdmZip(srcZip);
@@ -471,33 +569,81 @@ async function processIncomingZip(srcZip, name) {
   for (const entry of entries) {
     if (entry.isDirectory) continue;
     const eext = path.extname(entry.entryName).toLowerCase();
-    if (!SUPPORTED.includes(eext) && !IMAGE_EXTS.has(eext) && !METADATA_EXTS.has(eext)) continue;
+    const effMode = chooseIncomingMode(eext, mode === 'assembly' ? 'assemblies' : null);
+    if (!SUPPORTED.includes(eext) && !IMAGE_EXTS.has(eext) && !METADATA_EXTS.has(eext) && !SCAD_EXTS.has(eext)) continue;
     const rel = stripContainerPrefix(entry.entryName.replace(/^[/\\]+/, ''));
     const bucket = classifyIncomingBucket(eext);
-    const destPath = path.join(destRoot, bucket, rel);
+    const effRoot = effMode === 'assembly' ? ASSEMBLIES_DIR : (effMode === 'scad' ? SCAD_DIR : destRoot);
+    const destPath = effMode === 'model'
+      ? path.join(destRoot, bucket, rel)
+      : path.join(effRoot, groupFolder, bucket, rel);
     await fs.ensureDir(path.dirname(destPath));
     await fs.writeFile(destPath, entry.getData());
-    if (SUPPORTED.includes(eext)) await indexFile(destPath);
-    else await indexAssetFile(destPath);
+    if (effMode === 'model') {
+      if (SUPPORTED.includes(eext)) await indexFile(destPath);
+      else if (IMAGE_EXTS.has(eext) || METADATA_EXTS.has(eext)) await indexAssetFile(destPath);
+    }
     extracted += 1;
     audit('info', 'incoming.process.zip.file', 'Processed INCOMING zip entry', {
       sourcePath: `${srcZip}:${entry.entryName}`,
       destinationPath: destPath,
-      details: { group: groupFolder, bucket },
+      details: { group: groupFolder, bucket, mode: effMode, status },
     });
   }
 
+  if (mode === 'model' && status) {
+    const group = findGroupByFolder(groupFolder);
+    if (group?.id) updateModelMeta(group.id, { status });
+  }
   await fs.remove(srcZip).catch(() => {});
-  return { type: 'zip', source: srcZip, destination: destRoot, group: groupFolder, files: extracted };
+  return {
+    type: 'zip', source: srcZip, destination: destRoot, group: groupFolder, files: extracted, mode, status,
+  };
 }
 
-async function ensureUniqueFolderInModels(baseName) {
+async function ensureUniqueFolderInTarget(targetRoot, baseName) {
   let folder = baseName;
   let n = 2;
-  while (await fs.pathExists(path.join(MODELS_DIR, folder))) {
+  while (await fs.pathExists(path.join(targetRoot, folder))) {
     folder = `${baseName}_${n++}`;
   }
   return folder;
+}
+
+async function processIncomingCategoryDir(categoryDir, category) {
+  const entries = await fs.readdir(categoryDir, { withFileTypes: true });
+  const modeFromCategory = category === 'assemblies' ? 'assembly' : 'model';
+  const status = incomingStatusFromCategory(category);
+  const report = { processed: 0, skipped: 0, items: [] };
+
+  for (const entry of entries) {
+    const src = path.join(categoryDir, entry.name);
+    const ext = path.extname(entry.name).toLowerCase();
+    const mode = chooseIncomingMode(ext, category);
+    if (entry.isDirectory()) {
+      const r = await processIncomingDirectory(src, entry.name, { mode: modeFromCategory, status });
+      report.items.push(r);
+      report.processed += 1;
+      continue;
+    }
+    if (ext === '.zip') {
+      const r = await processIncomingZip(src, entry.name, { mode: modeFromCategory, status });
+      report.items.push(r);
+      report.processed += 1;
+      continue;
+    }
+    if (SUPPORTED.includes(ext) || IMAGE_EXTS.has(ext) || METADATA_EXTS.has(ext) || SCAD_EXTS.has(ext)) {
+      const r = await processIncomingSingleFile(src, entry.name, {
+        mode: mode === 'scad' ? 'scad' : modeFromCategory,
+        status,
+      });
+      report.items.push(r);
+      report.processed += 1;
+      continue;
+    }
+    report.skipped += 1;
+  }
+  return report;
 }
 
 async function walkFiles(root) {

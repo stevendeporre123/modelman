@@ -118,6 +118,7 @@ export const modelsApi = {
   processPreview: (id) => api(`/models/${id}/process-preview`, { method: 'POST' }),
   savePreview: (id, data) => api(`/models/${id}/save-preview`, { method: 'POST', body: JSON.stringify(data) }),
   processPreviewsAll: () => api('/models/process-previews', { method: 'POST' }),
+  openInSlicer: (id) => api(`/models/${id}/open-in-slicer`, { method: 'POST' }),
   folders: () => api('/models/folders'),
   downloadUrl: (id, fileId = null) => {
     const base = getDownloadBase();
@@ -178,8 +179,12 @@ export const scadApi = {
   list: () => api('/scad'),
   get: (id) => api(`/scad/${id}`),
   parameters: (id) => api(`/scad/${id}/parameters`),
+  create: (name, code) => api('/scad', { method: 'POST', body: JSON.stringify({ name, code }) }),
+  source: (id) => api(`/scad/${id}/source`),
   update: (id, data) => api(`/scad/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   rate: (id, rating) => api(`/scad/${id}/rate`, { method: 'POST', body: JSON.stringify({ rating }) }),
+  setTags: (id, tags) => api(`/scad/${id}/tags`, { method: 'PUT', body: JSON.stringify({ tags }) }),
+  renderPreview: (id, parameters = {}) => api(`/scad/${id}/render-preview`, { method: 'POST', body: JSON.stringify({ parameters }) }),
   remove: (id, deleteFile = false) => api(`/scad/${id}?deleteFile=${deleteFile}`, { method: 'DELETE' }),
   saveToLibrary: (id, parameters = {}) => api(`/scad/${id}/save-to-library`, { method: 'POST', body: JSON.stringify({ parameters }) }),
   upload: (files, relativePaths = []) => {

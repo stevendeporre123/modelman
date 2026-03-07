@@ -2,7 +2,7 @@
 
 > A self-hosted 3D model manager for your home server. Browse, search, rate, tag your `.stl` and `.3mf` files — and send them directly to your **Bambu A1** over LAN.
 
-**Version:** `1.1.0` (March 6, 2026)
+**Version:** `1.2.0` (March 7, 2026)
 
 ---
 
@@ -138,6 +138,15 @@ Tags are added automatically on file indexing. You can also re-trigger them from
 ```
 /data/
   models/           ← Your 3D model library (mount your host path here)
+    INCOMING/
+      New/
+      to test/
+      to adapt/
+      approved/
+      garbage/
+      assemblies/
+  scad/             ← OpenSCAD project storage
+  assemblies/       ← Assembly project storage
   thumbnails/       ← Auto-generated thumbnails (Docker volume)
   modelman.db     ← SQLite database (Docker volume)
   logs/

@@ -43,6 +43,8 @@ services:
       # ── Paths ───────────────────────────────────────────────────────────
       DB_PATH: /data/modelman.db
       MODELS_DIR: /data/models
+      SCAD_DIR: /data/scad
+      ASSEMBLIES_DIR: /data/assemblies
       THUMBNAIL_DIR: /data/thumbnails
       LOG_FILE: /data/logs/modelman.log
       OPENSCAD_BIN: ${OPENSCAD_BIN:-openscad}

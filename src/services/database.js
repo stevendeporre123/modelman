@@ -117,10 +117,21 @@ function createSchema() {
       thumbnail      TEXT,
       description    TEXT,
       metadata_json  TEXT,
+      tags_json      TEXT,
       rating         REAL DEFAULT 0,
       rating_count   INTEGER DEFAULT 0,
       created_at     TEXT DEFAULT (datetime('now')),
       updated_at     TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS scad_fts USING fts5(
+      id UNINDEXED,
+      name,
+      description,
+      folder,
+      tags,
+      content='',
+      contentless_delete=1
     );
 
     CREATE TABLE IF NOT EXISTS assemblies (
@@ -185,6 +196,7 @@ function createSchema() {
   ensureColumn('assemblies', 'gcode_filename', 'TEXT');
   ensureColumn('assemblies', 'gcode_filepath', 'TEXT');
   ensureColumn('assemblies', 'gcode_info_json', 'TEXT');
+  ensureColumn('scad_models', 'tags_json', 'TEXT');
   ensureColumn('filament_spools', 'remaining_percent', 'REAL DEFAULT 100');
   ensureColumn('filament_spools', 'ams_slot', 'INTEGER');
 
@@ -367,7 +379,14 @@ function getModel(id) {
 
 function listModels({ folder, filetype, tag, status, sortBy = 'name', sortDir = 'ASC', limit = 50, offset = 0 } = {}) {
   const d = getDb();
-  const conditions = [];
+  const conditions = [
+    `EXISTS (
+      SELECT 1
+      FROM model_files mf0
+      WHERE mf0.model_id = m.id
+        AND LOWER(COALESCE(mf0.filetype, '')) IN ('stl','3mf')
+    )`
+  ];
   const params = [];
 
   if (folder)   { conditions.push('m.folder = ?'); params.push(folder); }
@@ -713,16 +732,51 @@ function safeJsonParse(v) {
   catch { return v; }
 }
 
+// ── SCAD Tags + FTS ───────────────────────────────────────────────────────────
+
+/**
+ * Replaces all tags on a scad_models record and rebuilds scad_fts.
+ * @param {string} scadId - UUID of the scad_models row.
+ * @param {string[]} tagNames - Array of tag strings.
+ */
+function setScadTags(scadId, tagNames) {
+  const tags = tagNames.map(t => String(t).trim().toLowerCase()).filter(Boolean);
+  getDb()
+    .prepare("UPDATE scad_models SET tags_json=?, updated_at=datetime('now') WHERE id=?")
+    .run(JSON.stringify(tags), scadId);
+  rebuildScadFts(scadId);
+}
+
+/**
+ * Rebuilds the scad_fts virtual table row for the given scad model.
+ * @param {string} scadId - UUID of the scad_models row.
+ */
+function rebuildScadFts(scadId) {
+  const d = getDb();
+  const m = d.prepare('SELECT * FROM scad_models WHERE id=?').get(scadId);
+  if (!m) return;
+  const tags = m.tags_json ? safeJsonParse(m.tags_json) : [];
+  d.prepare('DELETE FROM scad_fts WHERE id=?').run(scadId);
+  d.prepare('INSERT INTO scad_fts (id,name,description,folder,tags) VALUES (?,?,?,?,?)')
+    .run(scadId, m.name, m.description || '', m.folder || '', Array.isArray(tags) ? tags.join(' ') : '');
+}
+
 // ── Stats ──────────────────────────────────────────────────────────────────────
 
 function getStats() {
   const d = getDb();
+  const printableExists = `EXISTS (
+    SELECT 1
+    FROM model_files mf
+    WHERE mf.model_id = m.id
+      AND LOWER(COALESCE(mf.filetype, '')) IN ('stl','3mf')
+  )`;
   const statusCounts = {};
-  d.prepare('SELECT status, COUNT(*) as c FROM models GROUP BY status').all()
+  d.prepare(`SELECT m.status as status, COUNT(*) as c FROM models m WHERE ${printableExists} GROUP BY m.status`).all()
     .forEach(r => { statusCounts[r.status] = r.c; });
 
   return {
-    totalModels:   d.prepare('SELECT COUNT(*) as c FROM models').get().c,
+    totalModels:   d.prepare(`SELECT COUNT(*) as c FROM models m WHERE ${printableExists}`).get().c,
     totalFiles:    d.prepare('SELECT COUNT(*) as c FROM model_files').get().c,
     totalStl:      d.prepare("SELECT COUNT(*) as c FROM model_files WHERE filetype='stl'").get().c,
     totalThreeMf:  d.prepare("SELECT COUNT(*) as c FROM model_files WHERE filetype='3mf'").get().c,
@@ -737,7 +791,17 @@ function getStats() {
 
 function getFolders() {
   return getDb().prepare(
-    'SELECT folder, COUNT(*) as count FROM models WHERE folder IS NOT NULL GROUP BY folder ORDER BY folder'
+    `SELECT m.folder, COUNT(*) as count
+     FROM models m
+     WHERE m.folder IS NOT NULL
+       AND EXISTS (
+         SELECT 1
+         FROM model_files mf
+         WHERE mf.model_id = m.id
+           AND LOWER(COALESCE(mf.filetype, '')) IN ('stl','3mf')
+       )
+     GROUP BY m.folder
+     ORDER BY m.folder`
   ).all();
 }
 
@@ -750,6 +814,7 @@ module.exports = {
   updateModelFileImages,
   ensureTag, setModelTags, getAllTags, getTagDescendants,
   rebuildFts, searchModels,
+  setScadTags, rebuildScadFts,
   createPrintJob, updatePrintJob, getPrintJobs,
   logCleanup, getCleanupLog,
   logAction, getActionLog,

@@ -3,6 +3,14 @@ import { useSearchParams } from 'react-router-dom';
 import { Grid, List, FolderOpen, Plus, Save, X } from 'lucide-react';
 import feather from 'feather-icons';
 import { modelsApi, tagsApi } from '../lib/api';
+
+async function openInSlicer(modelId) {
+  try {
+    await modelsApi.openInSlicer(modelId);
+  } catch (e) {
+    alert(e.message || 'Could not open in Bambu Studio');
+  }
+}
 import ModelCard from '../components/ModelCard';
 import DataTable from '../components/DataTable';
 import UploadModal from '../components/UploadModal';
@@ -154,6 +162,7 @@ export default function Library() {
       tags: tagsInline,
       actions: `
         <div style="display:flex;gap:6px;justify-content:flex-end;">
+          <button type="button" data-action="open-in-slicer" data-id="${m.id}" class="btn btn-ghost btn-sm" title="Open in Bambu Studio" style="padding:5px 8px;line-height:0;color:var(--cyan);">${featherSvg('external-link')}</button>
           <button type="button" data-action="upload-gcode" data-id="${m.id}" class="btn btn-ghost btn-sm" title="Upload gcode.3mf" style="padding:5px 8px;line-height:0;color:var(--cyan);">${featherSvg('upload')}</button>
           <button type="button" data-action="edit" data-id="${m.id}" class="btn btn-ghost btn-sm" title="Edit" style="padding:5px 8px;line-height:0;">${featherSvg('edit-2')}</button>
           <a href="${modelsApi.downloadUrl(m.id)}" class="btn btn-ghost btn-sm" title="Download" style="padding:5px 8px;line-height:0;">${featherSvg('download')}</a>
@@ -164,6 +173,10 @@ export default function Library() {
   });
 
   const handleTableAction = async (action, modelId) => {
+    if (action === 'open-in-slicer') {
+      openInSlicer(modelId);
+      return;
+    }
     if (action === 'upload-gcode') {
       setGcodeUploadModelId(modelId);
       gcodeInputRef.current?.click();
@@ -287,7 +300,7 @@ export default function Library() {
         </div>
       ) : view === 'grid' ? (
         <div className="grid-3">
-          {models.map((m) => <ModelCard key={m.id} model={m} onTagClick={(t) => setFilter('tag', t)} />)}
+          {models.map((m) => <ModelCard key={m.id} model={m} onTagClick={(t) => setFilter('tag', t)} onOpenInSlicer={openInSlicer} />)}
         </div>
       ) : (
         <>

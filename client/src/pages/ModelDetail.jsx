@@ -354,6 +354,16 @@ export default function ModelDetail() {
 
           {/* Actions */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <button
+              className="btn btn-ghost"
+              style={{ width: '100%', justifyContent: 'center', color: 'var(--cyan)' }}
+              onClick={async () => {
+                try { await modelsApi.openInSlicer(id); }
+                catch (e) { alert(e.message || 'Could not open in Bambu Studio'); }
+              }}
+            >
+              <ExternalLink size={14} /> Open in Bambu Studio
+            </button>
             <a href={modelsApi.downloadUrl(id, primaryFile?.id)} className="btn btn-ghost" style={{ width: '100%', justifyContent: 'center' }}>
               <Download size={14} /> Download Primary
             </a>

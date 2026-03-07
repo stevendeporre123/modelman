@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Printer, Files } from 'lucide-react';
+import { Printer, Files, ExternalLink } from 'lucide-react';
 
 const STATUS_LABELS = {
   new: 'New', to_test: 'To Test', accepted: 'Accepted', to_adapt: 'To Adapt', garbage: 'Garbage',
@@ -10,7 +10,7 @@ const GRADIENT = {
   '3mf': 'linear-gradient(135deg, #0f3460, #00d4aa)',
 };
 
-export default function ModelCard({ model, onTagClick }) {
+export default function ModelCard({ model, onTagClick, onOpenInSlicer }) {
   const primaryType = model.filetypes?.[0] || model.filetype || 'stl';
   const multiType = model.filetypes?.length > 1;
 
@@ -116,6 +116,18 @@ export default function ModelCard({ model, onTagClick }) {
               <span className="tag" style={{ fontSize: 10 }}>+{model.tags.length - 3}</span>
             )}
           </div>
+
+          {/* Open in slicer */}
+          {onOpenInSlicer && (
+            <button
+              className="btn btn-ghost btn-sm"
+              style={{ width: '100%', justifyContent: 'center', marginTop: 8, fontSize: 11 }}
+              onClick={e => { e.preventDefault(); e.stopPropagation(); onOpenInSlicer(model.id); }}
+              title="Open in Bambu Studio"
+            >
+              <ExternalLink size={11} /> Open in Bambu Studio
+            </button>
+          )}
         </div>
       </div>
     </Link>

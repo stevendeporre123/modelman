@@ -8,11 +8,12 @@ const { promisify } = require('util');
 const { v4: uuidv4 } = require('uuid');
 const {
   getDb, createModelGroup, upsertModelFile, setGroupThumbnailIfEmpty, rebuildFts,
+  setScadTags, rebuildScadFts,
 } = require('../services/database');
 const { generateThumbnail, generateStlPreviews } = require('../services/thumbnail');
 const { audit } = require('../services/audit');
 const { getSettings } = require('../services/settings');
-const { resolveOpenScadBin } = require('../services/openscad');
+const { resolveOpenScadBin, renderPreview } = require('../services/openscad');
 
 const router = express.Router();
 const SCAD_DIR = process.env.SCAD_DIR || '/data/scad';
@@ -133,33 +134,55 @@ async function ensureScadPreview(scadPath) {
   const thumbDir = process.env.THUMBNAIL_DIR || '/data/thumbnails';
   await fs.ensureDir(thumbDir);
   const thumbPath = path.join(thumbDir, `${checksumForPath(scadPath)}.png`);
-  if (!await fs.pathExists(thumbPath)) await generateThumbnail(scadPath, thumbPath);
+  if (!await fs.pathExists(thumbPath)) {
+    try {
+      const preferredBin = String(getSettings()?.tools?.openscadBin || '').trim();
+      await renderPreview(scadPath, thumbPath, {}, preferredBin);
+    } catch {
+      // OpenSCAD not available — fall back to a styled placeholder
+      await generateThumbnail(scadPath, thumbPath);
+    }
+  }
   return `/thumbnails/${path.basename(thumbPath)}`;
 }
 
 function parseScadParameters(source) {
   const out = [];
   const lines = String(source || '').split(/\r?\n/);
+  // Match top-level variable assignments (not module/function bodies)
   const re = /^\s*([A-Za-z_]\w*)\s*=\s*([^;]+);/;
   for (const line of lines) {
     const m = line.match(re);
     if (!m) continue;
     const name = m[1];
     const raw = m[2].trim();
+    // Skip special variables and arrays
     if (name.startsWith('$')) continue;
     if (raw.includes('[') || raw.includes(']')) continue;
+
     let type = 'string';
     let value = raw;
+
     if (/^(true|false)$/i.test(raw)) {
+      // Boolean literal
       type = 'boolean';
       value = raw.toLowerCase() === 'true';
     } else if (/^-?\d+(\.\d+)?$/.test(raw)) {
+      // Numeric literal
       type = 'number';
       value = Number(raw);
     } else {
-      const q = raw.match(/^["'](.*)["']$/);
-      if (q) value = q[1];
+      // Must be a simple double-quoted string — no inner operators or function calls.
+      // Anything else (expressions, computed values, unquoted identifiers) is skipped
+      // because it cannot safely be re-passed as a -D argument.
+      const q = raw.match(/^"([^"]*)"$/);
+      if (!q) continue;
+      const inner = q[1];
+      // Skip strings that are actually OpenSCAD expressions
+      if (/[()=<>&|!+\-*\/]/.test(inner)) continue;
+      value = inner;
     }
+
     out.push({ name, type, value, raw });
   }
   return out;
@@ -213,6 +236,39 @@ async function syncScadFolder() {
   }
 }
 
+router.post('/', async (req, res) => {
+  try {
+    const rawName = String(req.body?.name || 'untitled').trim();
+    const code    = String(req.body?.code || '');
+    if (!code.trim()) return res.status(400).json({ error: 'No SCAD code provided' });
+
+    // Build a safe filename from the given name
+    const safeBase = rawName
+      .replace(/[^\w\s.\-]/g, '')
+      .trim()
+      .replace(/\s+/g, '_') || 'untitled';
+    const baseFilename = safeBase.endsWith('.scad') ? safeBase : `${safeBase}.scad`;
+
+    await fs.ensureDir(SCAD_DIR);
+
+    // Avoid overwriting an existing file
+    let dest = path.join(SCAD_DIR, baseFilename);
+    let n = 2;
+    while (await fs.pathExists(dest)) {
+      const stem = baseFilename.slice(0, baseFilename.length - 5);
+      dest = path.join(SCAD_DIR, `${stem}_${n++}.scad`);
+    }
+
+    await fs.writeFile(dest, code, 'utf8');
+    await syncScadFolder();
+
+    const row = getDb().prepare('SELECT * FROM scad_models WHERE filepath=?').get(path.resolve(dest));
+    res.json({ success: true, id: row?.id || null });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/', async (req, res) => {
   try {
     await syncScadFolder();
@@ -222,6 +278,7 @@ router.get('/', async (req, res) => {
     `).all().map(r => ({
       ...r,
       metadata: safeParse(r.metadata_json),
+      tags: safeParse(r.tags_json) || [],
     }));
     res.json({ items: rows, total: rows.length, fullPath: path.resolve(SCAD_DIR) });
   } catch (err) {
@@ -233,7 +290,7 @@ router.get('/:id', async (req, res) => {
   try {
     const row = getDb().prepare('SELECT * FROM scad_models WHERE id=?').get(req.params.id);
     if (!row) return res.status(404).json({ error: 'Not found' });
-    res.json({ ...row, metadata: safeParse(row.metadata_json) });
+    res.json({ ...row, metadata: safeParse(row.metadata_json), tags: safeParse(row.tags_json) || [] });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -379,6 +436,52 @@ router.post('/:id/save-to-library', async (req, res) => {
     });
     res.json({ success: true, modelId: groupId });
   } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/:id/source', async (req, res) => {
+  try {
+    const row = getDb().prepare('SELECT filepath FROM scad_models WHERE id=?').get(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    const source = await fs.readFile(row.filepath, 'utf8');
+    res.json({ source });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/:id/tags', (req, res) => {
+  try {
+    const tags = Array.isArray(req.body?.tags) ? req.body.tags : [];
+    const row = getDb().prepare('SELECT id FROM scad_models WHERE id=?').get(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    setScadTags(req.params.id, tags);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/:id/render-preview', async (req, res) => {
+  try {
+    const row = getDb().prepare('SELECT * FROM scad_models WHERE id=?').get(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    const parameters = req.body?.parameters && typeof req.body.parameters === 'object'
+      ? req.body.parameters : {};
+    const thumbDir = process.env.THUMBNAIL_DIR || '/data/thumbnails';
+    await fs.ensureDir(thumbDir);
+    const thumbPath = path.join(thumbDir, `${checksumForPath(row.filepath)}.png`);
+    const preferredBin = String(getSettings()?.tools?.openscadBin || '').trim();
+    await renderPreview(row.filepath, thumbPath, parameters, preferredBin);
+    if (!await fs.pathExists(thumbPath)) throw new Error('OpenSCAD produced no output file — check SCAD syntax');
+    const thumbnail = `/thumbnails/${path.basename(thumbPath)}`;
+    getDb().prepare("UPDATE scad_models SET thumbnail=?, updated_at=datetime('now') WHERE id=?")
+      .run(thumbnail, row.id);
+    audit('info', 'scad.render-preview', 'Re-rendered SCAD preview', { scadId: row.id, thumbnail });
+    res.json({ success: true, thumbnail });
+  } catch (err) {
+    // Return full message (includes OpenSCAD stderr) so the UI can display it
     res.status(500).json({ error: err.message });
   }
 });

@@ -1,6 +1,6 @@
 {
   "name": "modelman",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "3D Print Model Manager with Bambu A1 integration",
   "main": "src/server.js",
   "scripts": {

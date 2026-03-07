@@ -12,6 +12,7 @@ import SettingsPage from './pages/SettingsPage';
 import LogsPage from './pages/LogsPage';
 import UploadModal from './components/UploadModal';
 import OpenScadPage from './pages/OpenScadPage';
+import ScadDetailPage from './pages/ScadDetailPage';
 import AssembliesPage from './pages/AssembliesPage';
 import FilamentPage from './pages/FilamentPage';
 import { bambuApi } from './lib/api';
@@ -141,6 +142,7 @@ function App() {
             <Route path="/library"     element={<Library />} />
             <Route path="/library/:id" element={<ModelDetail />} />
             <Route path="/scad"        element={<OpenScadPage />} />
+            <Route path="/scad/:id"    element={<ScadDetailPage />} />
             <Route path="/assemblies"  element={<AssembliesPage />} />
             <Route path="/filament"    element={<FilamentPage />} />
             <Route path="/printer"     element={<BambuPanel />} />
