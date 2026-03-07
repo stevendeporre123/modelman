@@ -50,7 +50,8 @@ app.use('/api/filament', filamentRouter);
 // Serve React client in production
 if (process.env.NODE_ENV === 'production') {
   app.use(express.static(path.join(__dirname, '../client/build')));
-  app.get('*', (req, res) => {
+  // Express 5 path matching does not accept bare "*" strings.
+  app.get(/.*/, (req, res) => {
     res.sendFile(path.join(__dirname, '../client/build/index.html'));
   });
 }
