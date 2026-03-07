@@ -48,20 +48,23 @@ BAMBU_SERIAL=01P00A123456789
 BAMBU_ACCESS_CODE=12345678
 ```
 
-### 3. Mount your Samba shares
+### 3. Configure Samba source folders (optional)
 
-Edit `docker-compose.yml` to mount your shares:
+ModelMan does not mount network shares by itself.  
+You point it to host folders via compose env vars:
 
-```yaml
-volumes:
-  - /mnt/samba/prints:/data/samba/prints
-  - /mnt/samba/downloads:/data/samba/downloads
+```
+SAMBA_1_HOST_PATH=/mnt/nas/prints
+SAMBA_2_HOST_PATH=/mnt/nas/downloads
 ```
 
-And set in `.env`:
-```
-SAMBA_DIRS=/data/samba/prints,/data/samba/downloads
-```
+These host folders are mapped to:
+- `/data/samba/share1`
+- `/data/samba/share2`
+
+Notes:
+- You do not need to set `SAMBA_DIRS` manually with the default compose file.
+- If you skip `SAMBA_1_HOST_PATH` / `SAMBA_2_HOST_PATH`, cleanup still works, but those share slots are empty.
 
 ### 4. Run
 
@@ -73,28 +76,30 @@ Open **http://your-server-ip:3000** 🎉
 
 ---
 
-## Samba Share Setup (on your server)
+## Samba Setup Clarified
 
-Install samba and create a share in `/etc/samba/smb.conf`:
+There are two different scenarios:
 
-```ini
-[3dprints]
-   path = /srv/3dprints
-   browseable = yes
-   read only = no
-   guest ok = yes
-```
+1. You already have a NAS/Samba share and want ModelMan to read it.
+Use a host mount point (recommended):
 
-Then mount it:
 ```bash
-# Mount samba share on Linux
-sudo mount -t cifs //nas/3dprints /mnt/samba/prints -o guest
+sudo mkdir -p /mnt/nas/prints
+sudo mount -t cifs //nas/3dprints /mnt/nas/prints -o username=YOUR_USER,password=YOUR_PASS,uid=1000,gid=1000
 ```
 
-Or use a permanent `/etc/fstab` entry:
+Then set:
 ```
-//nas/3dprints /mnt/samba/prints cifs guest,uid=1000,gid=1000 0 0
+SAMBA_1_HOST_PATH=/mnt/nas/prints
 ```
+
+Optional persistent `/etc/fstab` example:
+```
+//nas/3dprints /mnt/nas/prints cifs credentials=/root/.smb-3dprints,uid=1000,gid=1000,_netdev 0 0
+```
+
+2. This machine itself hosts the Samba share.
+No CIFS mount is needed. Just point `SAMBA_1_HOST_PATH` to the local folder that already contains the files.
 
 ---
 
