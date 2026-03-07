@@ -13,6 +13,9 @@ FROM node:20-alpine
 
 # System deps for sharp (image processing) and samba tools
 RUN apk add --no-cache \
+    python3 \
+    make \
+    g++ \
     vips-dev \
     samba-client \
     openscad \
@@ -23,9 +26,10 @@ RUN apk add --no-cache \
 WORKDIR /app
 
 # Install backend deps
-COPY package.json ./
+COPY package.json package-lock.json ./
 # Don't run postinstall (client already built)
 RUN npm install --ignore-scripts --omit=dev
+RUN npm rebuild better-sqlite3 --build-from-source && npm rebuild sharp
 
 # Copy source
 COPY src/ ./src/
